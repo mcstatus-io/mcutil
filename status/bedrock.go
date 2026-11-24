@@ -33,6 +33,8 @@ func Bedrock(ctx context.Context, hostname string, port uint16, options ...optio
 	e := make(chan error, 1)
 
 	go func() {
+		defer recoverToError(e)
+
 		result, err := getStatusBedrock(hostname, port, options...)
 
 		if err != nil {

@@ -23,6 +23,14 @@ func writePacket(w io.Writer, data *bytes.Buffer) error {
 	return err
 }
 
+// recoverToError converts a panic in a status goroutine into an error sent on the channel. A panic in a
+// goroutine cannot be recovered by the caller, so without this a malformed response would crash the process.
+func recoverToError(e chan<- error) {
+	if r := recover(); r != nil {
+		e <- fmt.Errorf("status: recovered from panic: %v", r)
+	}
+}
+
 func parsePlayerID(value any) (string, bool) {
 	switch v := value.(type) {
 	case string:

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"time"
 
@@ -22,6 +23,15 @@ var (
 	ErrInvalidPassword = errors.New("rcon: incorrect password")
 	// ErrNotAuthenticated means the client attempted to execute a command before a login was successful.
 	ErrNotAuthenticated = errors.New("rcon: not authenticated with the server")
+	// ErrInvalidPacketLength means the server sent a packet length that is too small or too large.
+	ErrInvalidPacketLength = errors.New("rcon: invalid packet length")
+)
+
+const (
+	// minPacketLength is the size of the request ID and type fields that every packet length includes.
+	minPacketLength = 8
+	// maxPacketLength is the largest packet length accepted from the server.
+	maxPacketLength = math.MaxUint16
 )
 
 var (
@@ -114,6 +124,10 @@ func (r *Client) Login(password string) error {
 		{
 			if err := binary.Read(r.conn, binary.LittleEndian, &packetLength); err != nil {
 				return err
+			}
+
+			if packetLength < minPacketLength || packetLength > maxPacketLength {
+				return ErrInvalidPacketLength
 			}
 		}
 
@@ -291,6 +305,10 @@ func (r *Client) readMessage() error {
 			}
 
 			packetLength = int32(binary.LittleEndian.Uint16(data))
+
+			if packetLength < minPacketLength {
+				return ErrInvalidPacketLength
+			}
 		}
 
 		// Request ID - int32

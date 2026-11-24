@@ -1,7 +1,14 @@
 package proto
 
 import (
+	"bytes"
+	"errors"
 	"io"
+)
+
+var (
+	// ErrNegativeStringLength means the length prefix of a string received from the server is negative.
+	ErrNegativeStringLength = errors.New("string: string length is negative")
 )
 
 // ReadString reads a varint-prefixed string from the binary reader.
@@ -12,13 +19,23 @@ func ReadString(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 
-	data := make([]byte, length)
+	if length < 0 {
+		return nil, ErrNegativeStringLength
+	}
 
-	if _, err := io.ReadFull(r, data); err != nil {
+	// The buffer grows as data arrives instead of allocating the full length up front, so a large
+	// length prefix cannot allocate more memory than the server actually sends.
+	data := &bytes.Buffer{}
+
+	if _, err := io.CopyN(data, r, int64(length)); err != nil {
+		if err == io.EOF {
+			return nil, io.ErrUnexpectedEOF
+		}
+
 		return nil, err
 	}
 
-	return data, nil
+	return data.Bytes(), nil
 }
 
 // WriteString writes a varint-prefixed string to the binary writer.

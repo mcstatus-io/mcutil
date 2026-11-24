@@ -70,6 +70,8 @@ func Modern(ctx context.Context, hostname string, port uint16, options ...option
 	e := make(chan error, 1)
 
 	go func() {
+		defer recoverToError(e)
+
 		result, err := getStatusModern(hostname, port, options...)
 
 		if err != nil {

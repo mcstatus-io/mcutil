@@ -18,6 +18,8 @@ func ModernRaw(ctx context.Context, hostname string, port uint16, options ...opt
 	e := make(chan error, 1)
 
 	go func() {
+		defer recoverToError(e)
+
 		result, err := getStatusRaw(hostname, port, options...)
 
 		if err != nil {

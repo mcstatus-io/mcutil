@@ -11,10 +11,12 @@ type QueryBasic struct {
 	MaxPlayers    uint64            `json:"max_players"`
 	HostPort      uint16            `json:"host_port"`
 	HostIP        string            `json:"host_ip"`
+	SRVRecord *SRVRecord      `json:"srv_record"`
 }
 
 // QueryFull is the response data returned from doing a full query on a server.
 type QueryFull struct {
 	Data    map[string]string `json:"data"`
 	Players []string          `json:"players"`
+	SRVRecord *SRVRecord      `json:"srv_record"`
 }

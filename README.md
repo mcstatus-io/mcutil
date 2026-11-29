@@ -75,7 +75,7 @@ func main() {
 
 ### Bedrock Status
 
-Retrieves the status of the Bedrock Edition Minecraft server.
+Retrieves the status of the Bedrock Edition Minecraft server using RakNet.
 
 ```go
 import (
@@ -92,6 +92,36 @@ func main() {
     defer cancel()
 
     response, err := status.Bedrock(ctx, "demo.mcstatus.io")
+
+    if err != nil {
+        panic(err)
+    }
+
+    fmt.Println(response)
+}
+```
+
+### NetherNet Status
+
+Retrieves the status of the Bedrock Edition Minecraft server using NetherNet.
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "time"
+
+    "github.com/mcstatus-io/mcutil/v4/status"
+)
+
+func main() {
+    ctx, cancel := context.WithTimeout(context.Background(), time.Second*5)
+
+    defer cancel()
+
+    response, err := status.NetherNet(ctx, "demo.mcstatus.io", 19132)
 
     if err != nil {
         panic(err)

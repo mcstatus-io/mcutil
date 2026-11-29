@@ -62,7 +62,7 @@ func init() {
 
 				break
 			}
-		case "bedrock":
+		case "bedrock", "nethernet":
 			{
 				port = 19132
 
@@ -131,6 +131,15 @@ func main() {
 		{
 			result, err = status.Bedrock(ctx, host, port, options.StatusBedrock{
 				Timeout: time.Duration(opts.Timeout) * time.Second,
+			})
+
+			break
+		}
+	case "nethernet":
+		{
+			result, err = status.NetherNet(ctx, host, port, options.StatusNetherNet{
+				Timeout:           time.Duration(opts.Timeout) * time.Second,
+				ReceiveLimitBytes: 1 << 20,
 			})
 
 			break

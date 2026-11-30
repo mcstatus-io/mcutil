@@ -80,3 +80,15 @@ type StatusBedrock struct {
 	PortIPv6        *uint16            `json:"port_ipv6"`
 	Latency         time.Duration      `json:"latency"`
 }
+
+// StatusNetherNet is the response data returned from a Minecraft Bedrock Edition NetherNet server.
+type StatusNetherNet struct {
+	MOTD            *formatting.Result `json:"motd"`
+	ProtocolVersion *int64             `json:"protocol_version"`
+	Version         *string            `json:"version"`
+	OnlinePlayers   *int64             `json:"online_players"`
+	MaxPlayers      *int64             `json:"max_players"`
+	Gamemode        *string            `json:"gamemode"`
+	GamemodeID      *int64             `json:"gamemode_id"`
+	Latency         time.Duration      `json:"latency"`
+}

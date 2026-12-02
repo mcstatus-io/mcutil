@@ -7,4 +7,6 @@ type Query struct {
 	Timeout           time.Duration
 	SessionID         int32
 	ReceiveLimitBytes int64
+	EnableSRV         bool
+	Debug             bool
 }

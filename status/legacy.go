@@ -78,7 +78,7 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 		}
 	}
 
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", connectionHostname, connectionPort), opts.Timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))), opts.Timeout)
 
 	if err != nil {
 		return nil, err

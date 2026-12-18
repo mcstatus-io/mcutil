@@ -2,10 +2,10 @@ package status
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"math/rand"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
@@ -61,7 +61,7 @@ func getStatusRaw(hostname string, port uint16, options ...options.StatusModern)
 		}
 	}
 
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", connectionHostname, connectionPort), opts.Timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))), opts.Timeout)
 
 	if err != nil {
 		return nil, err

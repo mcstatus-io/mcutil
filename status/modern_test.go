@@ -1,12 +1,14 @@
 package status_test
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
+	"github.com/mcstatus-io/mcutil/v4/proto"
 	"github.com/mcstatus-io/mcutil/v4/status"
 	"github.com/mcstatus-io/mcutil/v4/util"
 )
@@ -54,5 +56,53 @@ func TestModernNegativeStringLength(t *testing.T) {
 
 	if err == nil {
 		t.Fatal("expected an error for a negative string length")
+	}
+}
+
+func TestModernIPv6(t *testing.T) {
+	ln, err := net.Listen("tcp", "[::1]:0")
+
+	if err != nil {
+		t.Skipf("IPv6 loopback is not available: %v", err)
+	}
+
+	defer ln.Close()
+
+	go func() {
+		conn, err := ln.Accept()
+
+		if err != nil {
+			return
+		}
+
+		defer conn.Close()
+
+		// Status response packet: packet ID 0x00, then the JSON string
+		data := &bytes.Buffer{}
+		proto.WriteVarInt(0x00, data)
+		proto.WriteString(`{"version":{"name":"1.21.4","protocol":769},"players":{"max":20,"online":3},"description":"An IPv6 server"}`, data)
+
+		packet := &bytes.Buffer{}
+		proto.WriteVarInt(int32(data.Len()), packet)
+		packet.Write(data.Bytes())
+
+		conn.Write(packet.Bytes())
+
+		// Hold the connection open until the client hangs up
+		conn.Read(make([]byte, 1))
+	}()
+
+	resp, err := status.Modern(context.Background(), "::1", uint16(ln.Addr().(*net.TCPAddr).Port), options.StatusModern{
+		Timeout:           time.Second * 2,
+		ProtocolVersion:   -1,
+		ReceiveLimitBytes: 1 << 20,
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp.Players.Online == nil || *resp.Players.Online != 3 {
+		t.Fatalf("expected 3 players online, got %+v", resp.Players)
 	}
 }

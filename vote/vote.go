@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,7 +73,7 @@ func SendVote(ctx context.Context, host string, port uint16, opts options.Vote) 
 }
 
 func sendVote(host string, port uint16, opts options.Vote) error {
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", host, port), opts.Timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), opts.Timeout)
 
 	if err != nil {
 		return err
@@ -191,7 +192,7 @@ func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, host string, port uint16,
 		payload := votePayload{
 			ServiceName: opts.ServiceName,
 			Username:    opts.Username,
-			Address:     fmt.Sprintf("%s:%d", host, port),
+			Address:     net.JoinHostPort(host, strconv.Itoa(int(port))),
 			Timestamp:   opts.Timestamp.UnixMilli(),
 			Challenge:   challenge,
 			UUID:        opts.UUID,

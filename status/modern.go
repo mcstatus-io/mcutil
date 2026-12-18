@@ -10,6 +10,7 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
@@ -126,7 +127,7 @@ func getStatusModern(hostname string, port uint16, options ...options.StatusMode
 		}
 	}
 
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", connectionHostname, connectionPort), opts.Timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))), opts.Timeout)
 
 	if err != nil {
 		return nil, err
@@ -222,10 +223,10 @@ func writeJavaStatusHandshakePacket(w io.Writer, protocolVersion int32, hostname
 	}
 
 	// Host - string
-	// If the hostname provided is in the format of an IPv4 address, a reverse DNS lookup shall
-	// be attempted.
+	// If the hostname provided is an IPv4 or IPv6 address, a reverse DNS lookup shall be
+	// attempted.
 	{
-		if ipv4RegEx.MatchString(hostname) {
+		if net.ParseIP(hostname) != nil {
 			results, err := net.LookupAddr(hostname)
 
 			if err == nil && len(results) > 0 {

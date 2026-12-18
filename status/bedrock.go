@@ -61,7 +61,7 @@ func Bedrock(ctx context.Context, hostname string, port uint16, options ...optio
 func getStatusBedrock(hostname string, port uint16, options ...options.StatusBedrock) (*response.StatusBedrock, error) {
 	opts := parseBedrockStatusOptions(options...)
 
-	conn, err := net.DialTimeout("udp", fmt.Sprintf("%s:%d", hostname, port), opts.Timeout)
+	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
 
 	if err != nil {
 		return nil, err
@@ -201,7 +201,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		switch k {
 		case 0:
 			{
-				response.Edition = pointerOf(value)
+				response.Edition = new(value)
 
 				break
 			}
@@ -225,7 +225,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 3:
 			{
-				response.Version = pointerOf(value)
+				response.Version = new(value)
 
 				break
 			}
@@ -255,7 +255,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 6:
 			{
-				response.ServerID = pointerOf(value)
+				response.ServerID = new(value)
 
 				break
 			}
@@ -267,7 +267,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 8:
 			{
-				response.Gamemode = pointerOf(value)
+				response.Gamemode = new(value)
 
 				break
 			}
@@ -304,7 +304,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 					return nil, err
 				}
 
-				response.PortIPv6 = pointerOf(uint16(portIPv6))
+				response.PortIPv6 = new(uint16(portIPv6))
 
 				break
 			}

@@ -71,7 +71,7 @@ func performBasicQuery(hostname string, port uint16, options ...options.Query) (
 		}
 	}
 
-	conn, err := net.DialTimeout("udp", fmt.Sprintf("%s:%d", hostname, port), opts.Timeout)
+	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
 
 	if err != nil {
 		return nil, err

@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
@@ -53,7 +54,7 @@ type Client struct {
 func Dial(hostname string, port uint16, options ...options.RCON) (*Client, error) {
 	opts := parseOptions(options...)
 
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", hostname, port), opts.Timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
 
 	if err != nil {
 		return nil, err

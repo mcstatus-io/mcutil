@@ -188,11 +188,11 @@ func formatNetherNetStatusResponse(rawResponse *rawNetherNetStatus, latency time
 	if rawResponse.GameType != nil {
 		switch *rawResponse.GameType {
 		case 0:
-			result.Gamemode = pointerOf("Survival")
+			result.Gamemode = new("Survival")
 		case 1:
-			result.Gamemode = pointerOf("Creative")
+			result.Gamemode = new("Creative")
 		case 2:
-			result.Gamemode = pointerOf("Adventure")
+			result.Gamemode = new("Adventure")
 		}
 	}
 

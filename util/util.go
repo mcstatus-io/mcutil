@@ -3,6 +3,7 @@ package util
 import (
 	"net"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -28,8 +29,21 @@ func LookupSRV(host string) (*net.SRV, error) {
 }
 
 // ParseAddress parses the host and port out of an address string. This method will return a nil
-// port if there is not one specified in the string.
+// port if there is not one specified in the string. An IPv6 address takes its port in brackets
+// ("[2001:db8::1]:25565"), and is returned without them.
 func ParseAddress(host string) (string, *uint16, error) {
+	// An IP address on its own, as the colons of an IPv6 address are not a port's
+	if net.ParseIP(host) != nil {
+		return host, nil, nil
+	}
+
+	// An IPv6 address in brackets, without a port
+	if inner, ok := strings.CutPrefix(host, "["); ok {
+		if inner, ok = strings.CutSuffix(inner, "]"); ok && net.ParseIP(inner) != nil {
+			return inner, nil, nil
+		}
+	}
+
 	hostname, port, err := net.SplitHostPort(host)
 
 	if err != nil {

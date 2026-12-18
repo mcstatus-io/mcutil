@@ -4,13 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"regexp"
 
 	"github.com/mcstatus-io/mcutil/v4/proto"
-)
-
-var (
-	ipv4RegEx = regexp.MustCompile(`^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$`)
 )
 
 func writePacket(w io.Writer, data *bytes.Buffer) error {
@@ -62,8 +57,4 @@ func parsePlayerID(value any) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func pointerOf[T any](v T) *T {
-	return &v
 }

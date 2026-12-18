@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strconv"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/mcstatus-io/mcutil/v4/formatting"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
+	"github.com/mcstatus-io/mcutil/v4/util"
 )
 
 // Basic runs a query on the server and returns basic information.
@@ -47,6 +49,27 @@ func Basic(ctx context.Context, hostname string, port uint16, options ...options
 
 func performBasicQuery(hostname string, port uint16, options ...options.Query) (*response.QueryBasic, error) {
 	opts := parseQueryOptions(options...)
+
+	var srvRecord *response.SRVRecord = nil
+	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(hostname) == nil {
+		record, err := util.LookupSRV(hostname)
+
+		if err == nil && record != nil {
+			hostname = record.Target
+			port = record.Port
+
+			srvRecord = &response.SRVRecord{
+				Host: record.Target,
+				Port: record.Port,
+			}
+
+			if opts.Debug {
+				log.Printf("Found an SRV record (host=%s, port=%d)", record.Target, record.Port)
+			}
+		} else if opts.Debug {
+			log.Println("Could not find an SRV record for this host")
+		}
+	}
 
 	conn, err := net.DialTimeout("udp", fmt.Sprintf("%s:%d", hostname, port), opts.Timeout)
 
@@ -84,7 +107,7 @@ func performBasicQuery(hostname string, port uint16, options ...options.Query) (
 
 	// Basic stat response packet
 	// https://wiki.vg/Query#Response_2
-	response, err := readBasicStatResponse(r, opts.SessionID)
+	response, err := readBasicStatResponse(r, opts.SessionID, srvRecord)
 
 	if err != nil {
 		return nil, err
@@ -123,7 +146,7 @@ func writeBasicStatRequest(w io.Writer, sessionID int32, challengeToken int32) e
 	return nil
 }
 
-func readBasicStatResponse(r io.Reader, sessionID int32) (*response.QueryBasic, error) {
+func readBasicStatResponse(r io.Reader, sessionID int32, srvRecord *response.SRVRecord) (*response.QueryBasic, error) {
 	// Type - byte
 	{
 		var packetType byte
@@ -151,6 +174,8 @@ func readBasicStatResponse(r io.Reader, sessionID int32) (*response.QueryBasic, 
 	}
 
 	var response response.QueryBasic
+
+	response.SRVRecord = srvRecord
 
 	// MOTD - null-terminated string
 	{

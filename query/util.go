@@ -16,6 +16,8 @@ var (
 		Timeout:           time.Second * 5,
 		SessionID:         0,
 		ReceiveLimitBytes: 1 << 20, // 1 Megabyte
+		EnableSRV:         true,
+		Debug:             false,
 	}
 	magic = []byte{0xFE, 0xFD}
 )

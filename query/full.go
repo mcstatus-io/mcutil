@@ -7,12 +7,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"math/rand"
 	"net"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
+	"github.com/mcstatus-io/mcutil/v4/util"
 )
 
 // Full runs a query on the server and returns the full information.
@@ -46,6 +48,27 @@ func Full(ctx context.Context, hostname string, port uint16, options ...options.
 
 func performFullQuery(hostname string, port uint16, options ...options.Query) (*response.QueryFull, error) {
 	opts := parseQueryOptions(options...)
+
+	var srvRecord *response.SRVRecord = nil
+	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(hostname) == nil {
+		record, err := util.LookupSRV(hostname)
+
+		if err == nil && record != nil {
+			hostname = record.Target
+			port = record.Port
+
+			srvRecord = &response.SRVRecord{
+				Host: record.Target,
+				Port: record.Port,
+			}
+
+			if opts.Debug {
+				log.Printf("Found an SRV record (host=%s, port=%d)", record.Target, record.Port)
+			}
+		} else if opts.Debug {
+			log.Println("Could not find an SRV record for this host")
+		}
+	}
 
 	conn, err := net.DialTimeout("udp", fmt.Sprintf("%s:%d", hostname, port), opts.Timeout)
 
@@ -83,7 +106,7 @@ func performFullQuery(hostname string, port uint16, options ...options.Query) (*
 
 	// Full stat response packet
 	// https://wiki.vg/Query#Response_3
-	response, err := readFullStatResponse(r, opts.SessionID)
+	response, err := readFullStatResponse(r, opts.SessionID, srvRecord)
 
 	if err != nil {
 		return nil, err
@@ -127,7 +150,7 @@ func writeFullStatRequest(w io.Writer, sessionID int32, challengeToken int32) er
 	return nil
 }
 
-func readFullStatResponse(r io.Reader, sessionID int32) (*response.QueryFull, error) {
+func readFullStatResponse(r io.Reader, sessionID int32, srvRecord *response.SRVRecord) (*response.QueryFull, error) {
 	// Type - byte
 	{
 		var packetType byte
@@ -166,6 +189,7 @@ func readFullStatResponse(r io.Reader, sessionID int32) (*response.QueryFull, er
 	response := response.QueryFull{
 		Data:    make(map[string]string),
 		Players: make([]string, 0),
+		SRVRecord: srvRecord,
 	}
 
 	// K, V section - null-terminated key,pair pair string

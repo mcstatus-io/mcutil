@@ -28,3 +28,9 @@ type StatusBedrock struct {
 	ClientGUID        int64
 	ReceiveLimitBytes int64
 }
+
+// StatusNetherNet is the options used by the status.NetherNet() function.
+type StatusNetherNet struct {
+	Timeout           time.Duration
+	ReceiveLimitBytes int64
+}

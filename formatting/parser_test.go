@@ -132,6 +132,16 @@ func TestParse(t *testing.T) {
 			html:  `<span><span style="color: #ff5555;">AB</span><span style="color: #55ff55;">C</span><span>D</span></span>`,
 		},
 		{
+			name: "hex colors",
+			input: map[string]any{
+				"text":  "",
+				"extra": []any{map[string]any{"text": "A", "color": "#ff8800"}, map[string]any{"text": "B", "color": "#FF8800"}, map[string]any{"text": "C", "color": "#5555fe"}},
+			},
+			raw:   "\u00A76AB\u00A79C",
+			clean: "ABC",
+			html:  `<span><span style="color: #ff8800;">AB</span><span style="color: #5555fe;">C</span></span>`,
+		},
+		{
 			name: "codes in a component",
 			input: map[string]any{
 				"text":   "A\u00A7oB\u00A7rC\n\u00A7kD\u00A7aE\u00A7rF",
@@ -424,6 +434,7 @@ func TestParseLargeInput(t *testing.T) {
 		input any
 	}{
 		{"nested lists", children(nestedLists, 10)},
+		{"hex colors", []any{children(map[string]any{"text": "A", "color": "#123456"}, receiveLimitBytes/60), children([]any{map[string]any{"text": "A", "color": "#123456"}, map[string]any{"text": "A", "color": "#654321"}}, receiveLimitBytes/60)}},
 		{"items without text", repeat("\u00A7l\u00A7r", receiveLimitBytes)},
 		{"long text", "\u00A7a" + repeat("A", receiveLimitBytes)},
 		{"same color", repeat("\u00A7cA", receiveLimitBytes)},

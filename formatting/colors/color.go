@@ -1,6 +1,16 @@
 package colors
 
-// Color is a Minecraft color code type.
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// rgbFlag is set on every RGB color. It is larger than any character, so it can never be a part of a color code.
+const rgbFlag Color = 1 << 24
+
+// Color is a Minecraft color code type. It is either the character of a color code, or an RGB color.
 type Color rune
 
 var (
@@ -42,6 +52,9 @@ var (
 	Unknown Color = '-'
 )
 
+// javaColors are the colors that have a code in Java Edition.
+var javaColors = []Color{Black, DarkBlue, DarkGreen, DarkAqua, DarkRed, DarkPurple, Gold, Gray, DarkGray, Blue, Green, Aqua, Red, LightPurple, Yellow, White}
+
 // Parse attempts to return a Color type based on a color code string, color name string, or a Color type itself.
 func Parse(value any) (Color, bool) {
 	switch value {
@@ -80,17 +93,50 @@ func Parse(value any) (Color, bool) {
 	case 'g', "g", "minecoin_gold", MinecoinGold:
 		return MinecoinGold, true
 	default:
+		// Any RGB color, which chat components support since Minecraft 1.16
+		if text, ok := value.(string); ok && strings.HasPrefix(text, "#") {
+			if rgb, err := strconv.ParseUint(text[1:], 16, 24); err == nil {
+				return rgbFlag | Color(rgb), true
+			}
+		}
+
 		return Unknown, false
 	}
 }
 
-// ToRaw returns the encoded Minecraft formatting of the color (§ + code).
+// ToRaw returns the encoded Minecraft formatting of the color (§ + code). There are no codes for RGB colors, so this
+// uses the one that looks the most like it instead.
 func (c Color) ToRaw() string {
+	if c&rgbFlag != 0 {
+		c = slices.MinFunc(javaColors, func(a, b Color) int {
+			return c.distance(a) - c.distance(b)
+		})
+	}
+
 	return "\u00A7" + string(c)
+}
+
+// distance returns how different the color is from another one.
+func (c Color) distance(other Color) int {
+	r1, g1, b1 := c.rgb()
+	r2, g2, b2 := other.rgb()
+
+	return (r1-r2)*(r1-r2) + (g1-g2)*(g1-g2) + (b1-b2)*(b1-b2)
+}
+
+// rgb returns the red, green and blue values of the color.
+func (c Color) rgb() (int, int, int) {
+	value, _ := strconv.ParseInt(c.ToHex()[1:], 16, 32)
+
+	return int(value >> 16), int(value >> 8 & 0xFF), int(value & 0xFF)
 }
 
 // ToHex returns the hex string of the color prefixed with a # symbol.
 func (c Color) ToHex() string {
+	if c&rgbFlag != 0 {
+		return fmt.Sprintf("#%06x", int32(c&^rgbFlag))
+	}
+
 	switch c {
 	case Black:
 		return "#000000"

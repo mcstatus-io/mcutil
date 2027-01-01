@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// maxAttempts is the amount of attempts that the timeout is divided by.
+// maxAttempts is the amount of times that a request is sent for as long as there is no response, which are spread evenly
+// over the timeout.
 const maxAttempts = 4
 
 // result is the outcome of a single attempt.
@@ -18,8 +19,8 @@ type result[T any] struct {
 }
 
 // Exchange calls the function with a connection to the server, which should send a request and return the response to
-// it. Connecting over UDP always succeeds, so this is attempted on every address of the hostname until there is a
-// response on one of them.
+// it. This is attempted multiple times, as any packet could be lost. Connecting over UDP also succeeds on an address that
+// the server cannot be reached on, so the attempts alternate between every address of the hostname.
 func Exchange[T any](ctx context.Context, hostname string, port uint16, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 
@@ -44,8 +45,8 @@ func Exchange[T any](ctx context.Context, hostname string, port uint16, timeout 
 	return exchangeAny(ctx, addresses, timeout, exchange)
 }
 
-// exchangeAny starts an attempt on each address, and returns the first response to any of them. The next attempt starts
-// if there is no response for a while, but the previous ones keep waiting for theirs until the timeout.
+// exchangeAny starts attempts on the addresses, and returns the first response to any of them. The next attempt starts if
+// there is no response for a while, but the previous ones keep waiting for theirs until the timeout.
 func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
 	attemptCtx, cancel := context.WithCancel(ctx)
 
@@ -55,7 +56,7 @@ func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Du
 	var (
 		deadline = time.Now().Add(timeout)
 		ticker   = time.NewTicker(max(timeout/maxAttempts, time.Millisecond))
-		results  = make(chan result[T], len(addresses))
+		results  = make(chan result[T], max(maxAttempts, len(addresses)))
 		started  = 0
 		finished = 0
 	)
@@ -63,7 +64,7 @@ func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Du
 	defer ticker.Stop()
 
 	start := func() {
-		address := addresses[started]
+		address := addresses[started%len(addresses)]
 
 		started++
 
@@ -79,7 +80,7 @@ func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Du
 	for finished < started {
 		select {
 		case <-ticker.C:
-			if started < len(addresses) {
+			if started < maxAttempts {
 				start()
 			}
 		case result := <-results:

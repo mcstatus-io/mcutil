@@ -104,6 +104,29 @@ func TestExchangeAddresses(t *testing.T) {
 	}
 }
 
+func TestExchangeLostPackets(t *testing.T) {
+	// Each attempt sends a single packet, so the first ones are never responded to
+	for lost := range int32(maxAttempts) {
+		address, received := listen(t, lost)
+
+		value, err := exchangeAny(context.Background(), []string{address}, time.Millisecond*800, request)
+
+		if err != nil {
+			t.Errorf("%d lost packets: %v", lost, err)
+		} else if value != address || received.Load() != lost+1 {
+			t.Errorf("%d lost packets: unexpected response %q after %d packets", lost, value, received.Load())
+		}
+	}
+
+	// Every address gets another attempt
+	silent, _ := listen(t, never)
+	lossy, _ := listen(t, 1)
+
+	if value, err := exchangeAny(context.Background(), []string{silent, lossy}, time.Millisecond*800, request); err != nil || value != lossy {
+		t.Errorf("unexpected response (expected=%q, received=%q, err=%v)", lossy, value, err)
+	}
+}
+
 func TestExchangeTimeout(t *testing.T) {
 	silent, _ := listen(t, never)
 

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -116,6 +118,74 @@ func TestModernDescription(t *testing.T) {
 			t.Errorf("%s: %v", test.name, err)
 		} else if resp.MOTD.Clean != test.motd {
 			t.Errorf("%s: unexpected MOTD (expected=%q, received=%q)", test.name, test.motd, resp.MOTD.Clean)
+		}
+	}
+}
+
+// The server is still online if a part of its status is malformed, and the rest of it still has to be returned.
+func TestModernMalformedFields(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields string
+		max    any
+		online any
+		sample []string
+	}{
+		{"player without an ID", `"players":{"max":20,"online":3,"sample":[{"name":"PassTheMayo"}]}`, 20, 3, []string{"PassTheMayo"}},
+		{"player with an invalid name", `"players":{"max":20,"online":3,"sample":[{"id":"a","name":5},{"id":"b","name":"PassTheMayo"}]}`, 20, 3, []string{"", "PassTheMayo"}},
+		{"invalid sample", `"players":{"max":20,"online":3,"sample":"none"}`, 20, 3, nil},
+		{"counts with a decimal point", `"players":{"max":20.0,"online":3.0}`, 20, 3, nil},
+		{"counts as a string", `"players":{"max":"20","online":"many"}`, 20, nil, nil},
+		{"large counts", `"players":{"max":9223372036854775807,"online":1e300}`, math.MaxInt64, nil, nil},
+		{"null counts", `"players":{"max":null,"online":3}`, nil, 3, nil},
+		{"invalid players", `"players":5`, nil, nil, nil},
+		{"invalid favicon", `"players":{"max":20,"online":3},"favicon":5`, 20, 3, nil},
+		{"invalid mods", `"players":{"max":20,"online":3},"modinfo":{"type":"FML","modList":"none"},"forgeData":5`, 20, 3, nil},
+	}
+
+	count := func(value *int64) any {
+		if value == nil {
+			return nil
+		}
+
+		return int(*value)
+	}
+
+	for _, test := range tests {
+		port := serveJava(t, `{"version":{"name":"1.21.4","protocol":769},`+test.fields+`,"description":"A server"}`, true)
+
+		resp, err := status.Modern(context.Background(), "127.0.0.1", port)
+
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+
+			continue
+		}
+
+		if resp.MOTD.Clean != "A server" || resp.Version.Protocol != 769 {
+			t.Errorf("%s: unexpected status: %+v", test.name, resp)
+		}
+
+		if max, online := count(resp.Players.Max), count(resp.Players.Online); max != test.max || online != test.online {
+			t.Errorf("%s: unexpected players (expected=%v/%v, received=%v/%v)", test.name, test.online, test.max, online, max)
+		}
+
+		var sample []string
+
+		for _, player := range resp.Players.Sample {
+			sample = append(sample, player.Name.Clean)
+		}
+
+		if !slices.Equal(sample, test.sample) {
+			t.Errorf("%s: unexpected sample (expected=%q, received=%q)", test.name, test.sample, sample)
+		}
+	}
+}
+
+func TestModernInvalidStatus(t *testing.T) {
+	for _, value := range []string{"null", "[]", "\"status\"", "5", "{", `{"version":}`} {
+		if _, err := status.Modern(context.Background(), "127.0.0.1", serveJava(t, value, true)); err == nil {
+			t.Errorf("expected an error for the status %q", value)
 		}
 	}
 }

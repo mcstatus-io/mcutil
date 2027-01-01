@@ -37,8 +37,8 @@ type rawJavaStatus struct {
 		Protocol int64  `json:"protocol"`
 	} `json:"version"`
 	Players struct {
-		Max    *int64 `json:"max"`
-		Online *int64 `json:"online"`
+		Max    json.RawMessage `json:"max"`
+		Online json.RawMessage `json:"online"`
 		Sample []struct {
 			ID   any    `json:"id"`
 			Name string `json:"name"`
@@ -308,7 +308,15 @@ func readJavaStatusStatusResponsePacket(r io.Reader, result any) error {
 			return errors.New("status: expected a JSON object, received null")
 		}
 
-		if err = json.Unmarshal(data, result); err != nil {
+		err = json.Unmarshal(data, result)
+
+		// A field with the wrong type is skipped, and everything else is still parsed. The server is online either
+		// way, so a malformed field should not be the reason for the status to fail.
+		if typeError, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && len(typeError.Field) > 0 {
+			return nil
+		}
+
+		if err != nil {
 			return err
 		}
 	}
@@ -388,14 +396,8 @@ func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus,
 				return nil, err
 			}
 
-			uuid, ok := parsePlayerID(player.ID)
-
-			if !ok {
-				return nil, fmt.Errorf("status: invalid player UUID: %+v", player.ID)
-			}
-
 			samplePlayers = append(samplePlayers, response.SamplePlayer{
-				ID:   uuid,
+				ID:   parsePlayerID(player.ID),
 				Name: *name,
 			})
 		}
@@ -413,8 +415,8 @@ func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus,
 			Protocol: serverResponse.Version.Protocol,
 		},
 		Players: response.Players{
-			Online: serverResponse.Players.Online,
-			Max:    serverResponse.Players.Max,
+			Online: parsePlayerCount(serverResponse.Players.Online),
+			Max:    parsePlayerCount(serverResponse.Players.Max),
 			Sample: samplePlayers,
 		},
 		MOTD:      *motd,

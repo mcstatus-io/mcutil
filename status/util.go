@@ -3,9 +3,13 @@ package status
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/proto"
@@ -50,14 +54,31 @@ func recoverToError(e chan<- error) {
 	}
 }
 
-func parsePlayerID(value any) (string, bool) {
+// parsePlayerCount returns the amount of players, or nil if the value is not a number. Some servers send the amount
+// with a decimal point or as a string.
+func parsePlayerCount(value json.RawMessage) *int64 {
+	text := strings.Trim(string(value), `"`)
+
+	if count, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return &count
+	}
+
+	if count, err := strconv.ParseFloat(text, 64); err == nil && math.Abs(count) < 1<<53 {
+		return new(int64(count))
+	}
+
+	return nil
+}
+
+// parsePlayerID returns the UUID of a player, or an empty string if it is missing or malformed.
+func parsePlayerID(value any) string {
 	switch v := value.(type) {
 	case string:
-		return v, true
+		return v
 	case []any:
 		{
 			if len(v) != 4 {
-				return "", false
+				return ""
 			}
 
 			var a, b uint64
@@ -66,7 +87,7 @@ func parsePlayerID(value any) (string, bool) {
 				parsed, ok := val.(float64)
 
 				if !ok {
-					return "", false
+					return ""
 				}
 
 				if i < 2 {
@@ -76,9 +97,9 @@ func parsePlayerID(value any) (string, bool) {
 				}
 			}
 
-			return fmt.Sprintf("%016x%016x", a, b), true
+			return fmt.Sprintf("%016x%016x", a, b)
 		}
 	default:
-		return "", false
+		return ""
 	}
 }

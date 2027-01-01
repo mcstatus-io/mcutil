@@ -2,6 +2,7 @@ package formatting_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -274,6 +275,41 @@ func TestParseOrder(t *testing.T) {
 
 		if res.Raw != expected.Raw || res.Clean != expected.Clean || res.HTML != expected.HTML {
 			t.Fatalf("unexpected result\nexpected: %q, %s\nreceived: %q, %s", expected.Raw, expected.HTML, res.Raw, res.HTML)
+		}
+	}
+}
+
+func TestParseBooleans(t *testing.T) {
+	tests := []struct {
+		value   any
+		enabled bool
+	}{
+		{true, true},
+		{"true", true},
+		{"TRUE", true},
+		{float64(1), true},
+		{1, true},
+		{int64(1), true},
+		{uint8(1), true},
+		{json.Number("1"), true},
+		{false, false},
+		{"false", false},
+		{float64(0), false},
+		{float64(2), false},
+		{int64(0), false},
+		{nil, false},
+		{[]any{true}, false},
+	}
+
+	for _, test := range tests {
+		res, err := formatting.Parse(map[string]any{"text": "A", "bold": test.value})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if enabled := len(res.Tree[0].Decorators) > 0; enabled != test.enabled {
+			t.Errorf("unexpected value of %T(%v) (expected=%t, received=%t)", test.value, test.value, test.enabled, enabled)
 		}
 	}
 }

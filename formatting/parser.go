@@ -343,8 +343,9 @@ func parseBool(value any) bool {
 		return v
 	case string:
 		return strings.ToLower(v) == "true"
-	case int, uint, int8, uint8, int16, uint16, int32, uint32, int64, uint64:
-		return v == 1
+	case int, uint, int8, uint8, int16, uint16, int32, uint32, int64, uint64, float32, float64, json.Number:
+		// Comparing the value itself would only be equal if it has the same type
+		return fmt.Sprint(v) == "1"
 	default:
 		return false
 	}

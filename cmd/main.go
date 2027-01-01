@@ -147,13 +147,21 @@ func main() {
 		}
 	case "qbasic":
 		{
-			result, err = query.Basic(ctx, host, port)
+			result, err = query.Basic(ctx, host, port, options.Query{
+				EnableSRV: !opts.DisableSRV,
+				Timeout:   time.Duration(opts.Timeout) * time.Second,
+				Debug:     opts.Debug,
+			})
 
 			break
 		}
 	case "qfull":
 		{
-			result, err = query.Full(ctx, host, port)
+			result, err = query.Full(ctx, host, port, options.Query{
+				EnableSRV: !opts.DisableSRV,
+				Timeout:   time.Duration(opts.Timeout) * time.Second,
+				Debug:     opts.Debug,
+			})
 
 			break
 		}

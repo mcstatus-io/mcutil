@@ -190,6 +190,32 @@ func TestModernInvalidStatus(t *testing.T) {
 	}
 }
 
+func TestModernUnansweredPing(t *testing.T) {
+	const value = `{"version":{"name":"1.21.4","protocol":769},"description":"A server"}`
+
+	ports := map[string]uint16{
+		"closes the connection": serveJava(t, value, false),
+		"does not respond":      serveTCP(t, statusPacket(value)),
+	}
+
+	for name, port := range ports {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+
+		resp, err := status.Modern(ctx, "127.0.0.1", port, options.StatusModern{
+			Timeout: time.Second,
+			Ping:    true,
+		})
+
+		if err != nil {
+			t.Errorf("server %s: %v", name, err)
+		} else if resp.MOTD.Clean != "A server" || resp.Latency <= 0 || resp.Latency > time.Millisecond*250 {
+			t.Errorf("server %s: unexpected status: %+v", name, resp)
+		}
+
+		cancel()
+	}
+}
+
 func TestModernSlowReverseDNS(t *testing.T) {
 	// An address that is not in the hosts file, so its hostname has to come from the DNS server
 	ln, err := net.Listen("tcp", "127.0.0.2:0")

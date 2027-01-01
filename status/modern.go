@@ -158,7 +158,9 @@ func getStatusModern(ctx context.Context, hostname string, port uint16, options 
 	// has to respond.
 	handshakeHostname := lookupHandshakeHostname(ctx, connectionHostname, opts.Timeout/4)
 
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
+	deadline := time.Now().Add(opts.Timeout)
+
+	if err = conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
 
@@ -191,30 +193,44 @@ func getStatusModern(ctx context.Context, hostname string, port uint16, options 
 	}
 
 	if opts.Ping {
-		payload := rand.Int63()
-
-		if err = writeJavaStatusPingPacket(conn, payload); err != nil {
+		// The status is valid even if the server never responds to the ping, so this has to leave some time to return it
+		if err = conn.SetDeadline(time.Now().Add(time.Until(deadline) / 2)); err != nil {
 			return nil, err
 		}
 
-		if opts.Debug {
-			log.Printf("[S <- C] Wrote ping packet (payload=%d)\n", payload)
+		if pingLatency, err := pingJavaStatus(conn, r, opts); err == nil {
+			latency = pingLatency
+		} else if opts.Debug {
+			log.Printf("Could not ping the server: %v\n", err)
 		}
-
-		receiveStart = time.Now()
-
-		if err = readJavaStatusPongPacket(r, payload); err != nil {
-			return nil, err
-		}
-
-		if opts.Debug {
-			log.Printf("[S -> C] Read ping packet (payload=%d)\n", payload)
-		}
-
-		latency = time.Since(receiveStart)
 	}
 
 	return formatJavaStatusResponse(ctx, rawResponse, srvRecord, latency)
+}
+
+// pingJavaStatus returns the time that the server takes to respond to a ping.
+func pingJavaStatus(w io.Writer, r io.Reader, opts options.StatusModern) (time.Duration, error) {
+	payload := rand.Int63()
+
+	if err := writeJavaStatusPingPacket(w, payload); err != nil {
+		return 0, err
+	}
+
+	if opts.Debug {
+		log.Printf("[S <- C] Wrote ping packet (payload=%d)\n", payload)
+	}
+
+	receiveStart := time.Now()
+
+	if err := readJavaStatusPongPacket(r, payload); err != nil {
+		return 0, err
+	}
+
+	if opts.Debug {
+		log.Printf("[S -> C] Read ping packet (payload=%d)\n", payload)
+	}
+
+	return time.Since(receiveStart), nil
 }
 
 func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {

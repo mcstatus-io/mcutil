@@ -1,7 +1,6 @@
 package status
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
+	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 )
@@ -69,8 +69,6 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 
 	defer conn.Close()
 
-	r := bufio.NewReader(io.LimitReader(conn, opts.ReceiveLimitBytes))
-
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
@@ -112,6 +110,14 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		latency      time.Duration
 	)
 
+	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
+	latency = time.Since(receiveStart)
+
 	// Unconnected pong packet
 	// https://wiki.vg/Raknet_Protocol#Unconnected_Pong
 	{
@@ -127,8 +133,6 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 				return nil, fmt.Errorf("statusbedrock: received unexpected packet type (expected=0x1C, received=0x%02X)", packetType)
 			}
 		}
-
-		latency = time.Since(receiveStart)
 
 		// Time - int64
 		{
@@ -150,7 +154,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		{
 			data := make([]byte, 16)
 
-			if _, err := r.Read(data); err != nil {
+			if _, err := io.ReadFull(r, data); err != nil {
 				return nil, err
 			}
 		}
@@ -163,9 +167,10 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 				return nil, err
 			}
 
-			data := make([]byte, length)
+			// Some servers declare a longer length than what they send
+			data, err := io.ReadAll(io.LimitReader(r, int64(length)))
 
-			if _, err = r.Read(data); err != nil {
+			if err != nil {
 				return nil, err
 			}
 

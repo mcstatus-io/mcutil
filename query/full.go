@@ -1,7 +1,6 @@
 package query
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -13,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 	"github.com/mcstatus-io/mcutil/v4/util"
@@ -79,8 +79,6 @@ func performFullQuery(hostname string, port uint16, options ...options.Query) (*
 
 	defer conn.Close()
 
-	r := bufio.NewReader(io.LimitReader(conn, opts.ReceiveLimitBytes))
-
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
@@ -93,6 +91,12 @@ func performFullQuery(hostname string, port uint16, options ...options.Query) (*
 
 	// Handshake response packet
 	// https://wiki.vg/Query#Response
+	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
 	challengeToken, err := readHandshakeResponse(r, opts.SessionID)
 
 	if err != nil {
@@ -107,6 +111,12 @@ func performFullQuery(hostname string, port uint16, options ...options.Query) (*
 
 	// Full stat response packet
 	// https://wiki.vg/Query#Response_3
+	r, err = udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
 	response, err := readFullStatResponse(r, opts.SessionID, srvRecord)
 
 	if err != nil {
@@ -182,14 +192,14 @@ func readFullStatResponse(r io.Reader, sessionID int32, srvRecord *response.SRVR
 	{
 		data := make([]byte, 11)
 
-		if _, err := r.Read(data); err != nil {
+		if _, err := io.ReadFull(r, data); err != nil {
 			return nil, err
 		}
 	}
 
 	response := response.QueryFull{
-		Data:    make(map[string]string),
-		Players: make([]string, 0),
+		Data:      make(map[string]string),
+		Players:   make([]string, 0),
 		SRVRecord: srvRecord,
 	}
 
@@ -220,7 +230,7 @@ func readFullStatResponse(r io.Reader, sessionID int32, srvRecord *response.SRVR
 	{
 		data := make([]byte, 10)
 
-		if _, err := r.Read(data); err != nil {
+		if _, err := io.ReadFull(r, data); err != nil {
 			return nil, err
 		}
 	}

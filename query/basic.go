@@ -1,7 +1,6 @@
 package query
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
+	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 	"github.com/mcstatus-io/mcutil/v4/util"
@@ -79,8 +79,6 @@ func performBasicQuery(hostname string, port uint16, options ...options.Query) (
 
 	defer conn.Close()
 
-	r := bufio.NewReader(io.LimitReader(conn, opts.ReceiveLimitBytes))
-
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
@@ -93,6 +91,12 @@ func performBasicQuery(hostname string, port uint16, options ...options.Query) (
 
 	// Handshake response packet
 	// https://wiki.vg/Query#Response
+	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
 	challengeToken, err := readHandshakeResponse(r, opts.SessionID)
 
 	if err != nil {
@@ -107,6 +111,12 @@ func performBasicQuery(hostname string, port uint16, options ...options.Query) (
 
 	// Basic stat response packet
 	// https://wiki.vg/Query#Response_2
+	r, err = udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
 	response, err := readBasicStatResponse(r, opts.SessionID, srvRecord)
 
 	if err != nil {

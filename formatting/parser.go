@@ -151,18 +151,20 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 // do not do anything to the result other than just wasting space.
 func parseString(ctx context.Context, result []Item, value string, inherited style) ([]Item, error) {
 	if strings.Contains(value, "\u00A7") {
-		// This string uses the old text-based approach to formatting the resulting string. This
-		// system is incompatible with inheriting any chat component properties, and therefore
-		// has its own system of formatting. The text must be 'scanned' over instead. Using a
-		// color formatting code resets all formatting and uses the color code for the proceeding
-		// text, while using a decorator formatting code (bold, italics, etc.) will apply that
-		// property without resetting the proceeding text. Using '§r' will reset the text, as
+		// This string uses the old text-based approach to formatting the resulting string, so the
+		// text must be 'scanned' over instead. Using a color formatting code resets all formatting
+		// and uses the color code for the proceeding text, while using a decorator formatting code
+		// (bold, italics, etc.) will apply that property without resetting the proceeding text.
+		// Using '§r' will reset the text to the style of the chat component that it belongs to, as
 		// well as a new line ('\n').
 
 		var (
-			item Item = Item{
-				Decorators: make([]decorators.Decorator, 0),
+			base Item = Item{
+				Color: inherited.Color,
+				// Items must never append to the decorators of another one
+				Decorators: slices.Clip(inherited.Decorators),
 			}
+			item Item = base
 			text strings.Builder
 			r    *strings.Reader = strings.NewReader(value)
 		)
@@ -194,13 +196,11 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 
 			// If the character read is a new-line, push the current item onto the
 			// list of items, and set the current one to a new line item with no
-			// properties.
+			// properties of its own.
 			if char == '\n' {
 				pushItem()
 
-				item = Item{
-					Decorators: make([]decorators.Decorator, 0),
-				}
+				item = base
 
 				text.WriteRune(char)
 
@@ -305,18 +305,11 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 				}
 			case 'r':
 				{
-					// Do nothing if there is already no text, color, or decorators.
-					if text.Len() == 0 && len(item.Decorators) == 0 && item.Color == nil {
-						break
-					}
-
 					// Append the current item onto the list of items.
 					pushItem()
 
-					// Reset the current item to have no text, decorators, or color.
-					item = Item{
-						Decorators: make([]decorators.Decorator, 0),
-					}
+					// Reset the current item to have no color or decorators of its own.
+					item = base
 
 					break
 				}

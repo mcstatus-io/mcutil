@@ -131,6 +131,31 @@ func TestParse(t *testing.T) {
 			html:  `<span><span style="color: #ff5555;">AB</span><span style="color: #55ff55;">C</span><span>D</span></span>`,
 		},
 		{
+			name: "codes in a component",
+			input: map[string]any{
+				"text":   "A\u00A7oB\u00A7rC\n\u00A7kD\u00A7aE\u00A7rF",
+				"color":  "red",
+				"bold":   true,
+				"italic": false,
+				"extra": []any{
+					"\u00A7nG",
+					"\u00A7mH",
+					map[string]any{"text": "\u00A7nI", "bold": false},
+				},
+			},
+			raw:   "\u00A7c\u00A7lA\u00A7c\u00A7l\u00A7oB\u00A7c\u00A7lC\n\u00A7c\u00A7l\u00A7c\u00A7l\u00A7kD\u00A7aE\u00A7c\u00A7lF\u00A7c\u00A7l\u00A7nG\u00A7c\u00A7l\u00A7mH\u00A7c\u00A7nI",
+			clean: "ABC\nDEFGHI",
+			html: `<span><span style="color: #ff5555;font-weight: bold;">A</span>` +
+				`<span style="color: #ff5555;font-style: italic;font-weight: bold;">B</span>` +
+				`<span style="color: #ff5555;font-weight: bold;">C` + "\n" + `</span>` +
+				`<span class="minecraft-format-obfuscated" style="color: #ff5555;font-weight: bold;">D</span>` +
+				`<span style="color: #55ff55;">E</span>` +
+				`<span style="color: #ff5555;font-weight: bold;">F</span>` +
+				`<span style="color: #ff5555;font-weight: bold;text-decoration: underline;">G</span>` +
+				`<span style="color: #ff5555;font-weight: bold;text-decoration: line-through;">H</span>` +
+				`<span style="color: #ff5555;text-decoration: underline;">I</span></span>`,
+		},
+		{
 			name: "disabled inherited decorator",
 			input: map[string]any{
 				"text": "A",
@@ -299,7 +324,7 @@ func TestParseRaw(t *testing.T) {
 		inputs := []any{
 			randomText(),
 			map[string]any{
-				"text":  strings.ReplaceAll(randomText(), "\u00A7", ""),
+				"text":  randomText(),
 				"color": "gold",
 				"bold":  random.Intn(2) == 0,
 				"extra": []any{

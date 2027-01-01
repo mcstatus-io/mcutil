@@ -82,11 +82,15 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 
+	// This happens before the deadline is set, as a slow DNS server would otherwise use up the time that the server
+	// has to respond.
+	handshakeHostname := lookupHandshakeHostname(ctx, connectionHostname, opts.Timeout/4)
+
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
 
-	if err = writeJavaStatusHandshakePacket(ctx, conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
+	if err = writeJavaStatusHandshakePacket(conn, int32(opts.ProtocolVersion), handshakeHostname, connectionPort); err != nil {
 		return nil, err
 	}
 

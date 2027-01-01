@@ -152,16 +152,20 @@ func getStatusModern(ctx context.Context, hostname string, port uint16, options 
 
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 
+	// This happens before the deadline is set, as a slow DNS server would otherwise use up the time that the server
+	// has to respond.
+	handshakeHostname := lookupHandshakeHostname(ctx, connectionHostname, opts.Timeout/4)
+
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
 
-	if err = writeJavaStatusHandshakePacket(ctx, conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
+	if err = writeJavaStatusHandshakePacket(conn, int32(opts.ProtocolVersion), handshakeHostname, connectionPort); err != nil {
 		return nil, err
 	}
 
 	if opts.Debug {
-		log.Printf("[S <- C] Wrote handshake packet (proto=%d, host=%s, port=%d, next_state=0)\n", opts.ProtocolVersion, connectionHostname, connectionPort)
+		log.Printf("[S <- C] Wrote handshake packet (proto=%d, host=%s, port=%d, next_state=0)\n", opts.ProtocolVersion, handshakeHostname, connectionPort)
 	}
 
 	if err = writeJavaStatusStatusRequestPacket(conn); err != nil {
@@ -220,7 +224,7 @@ func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {
 }
 
 // https://wiki.vg/Server_List_Ping#Handshake
-func writeJavaStatusHandshakePacket(ctx context.Context, w io.Writer, protocolVersion int32, hostname string, port uint16) error {
+func writeJavaStatusHandshakePacket(w io.Writer, protocolVersion int32, hostname string, port uint16) error {
 	buf := &bytes.Buffer{}
 
 	// Packet ID - varint
@@ -234,20 +238,8 @@ func writeJavaStatusHandshakePacket(ctx context.Context, w io.Writer, protocolVe
 	}
 
 	// Host - string
-	// If the hostname provided is an IPv4 or IPv6 address, a reverse DNS lookup shall be
-	// attempted.
-	{
-		if net.ParseIP(hostname) != nil {
-			results, err := net.DefaultResolver.LookupAddr(ctx, hostname)
-
-			if err == nil && len(results) > 0 {
-				hostname = results[0]
-			}
-		}
-
-		if err := proto.WriteString(hostname, buf); err != nil {
-			return err
-		}
+	if err := proto.WriteString(hostname, buf); err != nil {
+		return err
 	}
 
 	// Port - uint16

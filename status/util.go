@@ -2,11 +2,35 @@ package status
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"net"
+	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/proto"
 )
+
+// lookupHandshakeHostname returns the hostname to send in the handshake packet. If the hostname is an IPv4 or IPv6
+// address, a reverse DNS lookup shall be attempted. The lookup is given up on after the timeout, as the server can
+// still be reached without it.
+func lookupHandshakeHostname(ctx context.Context, hostname string, timeout time.Duration) string {
+	if net.ParseIP(hostname) == nil {
+		return hostname
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+
+	defer cancel()
+
+	results, err := net.DefaultResolver.LookupAddr(ctx, hostname)
+
+	if err != nil || len(results) < 1 {
+		return hostname
+	}
+
+	return results[0]
+}
 
 func writePacket(w io.Writer, data *bytes.Buffer) error {
 	if err := proto.WriteVarInt(int32(data.Len()), w); err != nil {

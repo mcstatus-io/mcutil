@@ -47,7 +47,7 @@ func TestModernNegativeStringLength(t *testing.T) {
 		conn.Write([]byte{0x06, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F})
 
 		// Hold the connection open until the client hangs up
-		conn.Read(make([]byte, 1))
+		io.Copy(io.Discard, conn)
 	}()
 
 	_, err = status.Modern(context.Background(), "127.0.0.1", uint16(ln.Addr().(*net.TCPAddr).Port), options.StatusModern{
@@ -79,19 +79,10 @@ func TestModernIPv6(t *testing.T) {
 
 		defer conn.Close()
 
-		// Status response packet: packet ID 0x00, then the JSON string
-		data := &bytes.Buffer{}
-		proto.WriteVarInt(0x00, data)
-		proto.WriteString(`{"version":{"name":"1.21.4","protocol":769},"players":{"max":20,"online":3},"description":"An IPv6 server"}`, data)
-
-		packet := &bytes.Buffer{}
-		proto.WriteVarInt(int32(data.Len()), packet)
-		packet.Write(data.Bytes())
-
-		conn.Write(packet.Bytes())
+		conn.Write(statusPacket(`{"version":{"name":"1.21.4","protocol":769},"players":{"max":20,"online":3},"description":"An IPv6 server"}`))
 
 		// Hold the connection open until the client hangs up
-		conn.Read(make([]byte, 1))
+		io.Copy(io.Discard, conn)
 	}()
 
 	resp, err := status.Modern(context.Background(), "::1", uint16(ln.Addr().(*net.TCPAddr).Port), options.StatusModern{
@@ -107,6 +98,81 @@ func TestModernIPv6(t *testing.T) {
 	if resp.Players.Online == nil || *resp.Players.Online != 3 {
 		t.Fatalf("expected 3 players online, got %+v", resp.Players)
 	}
+}
+
+func TestModernSlowReverseDNS(t *testing.T) {
+	// An address that is not in the hosts file, so its hostname has to come from the DNS server
+	ln, err := net.Listen("tcp", "127.0.0.2:0")
+
+	if err != nil {
+		t.Skipf("127.0.0.2 is not available: %v", err)
+	}
+
+	defer ln.Close()
+
+	// A DNS server that never answers
+	dns, err := net.ListenPacket("udp", "127.0.0.1:0")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer dns.Close()
+
+	defaultResolver := net.DefaultResolver
+
+	defer func() { net.DefaultResolver = defaultResolver }()
+
+	net.DefaultResolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "udp", dns.LocalAddr().String())
+		},
+	}
+
+	go func() {
+		conn, err := ln.Accept()
+
+		if err != nil {
+			return
+		}
+
+		defer conn.Close()
+
+		conn.Write(statusPacket(`{"version":{"name":"1.21.4","protocol":769},"description":"A server"}`))
+
+		// Hold the connection open until the client hangs up
+		io.Copy(io.Discard, conn)
+	}()
+
+	start := time.Now()
+
+	_, err = status.Modern(context.Background(), "127.0.0.2", uint16(ln.Addr().(*net.TCPAddr).Port), options.StatusModern{
+		Timeout:           time.Second,
+		ProtocolVersion:   -1,
+		ReceiveLimitBytes: 1 << 20,
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("expected the lookup to take a part of the timeout, but the status took %s", elapsed)
+	}
+}
+
+// statusPacket returns a status response packet with the JSON string as its data.
+func statusPacket(status string) []byte {
+	data := &bytes.Buffer{}
+	proto.WriteVarInt(0x00, data)
+	proto.WriteString(status, data)
+
+	packet := &bytes.Buffer{}
+	proto.WriteVarInt(int32(data.Len()), packet)
+	packet.Write(data.Bytes())
+
+	return packet.Bytes()
 }
 
 func TestModernContextCancelled(t *testing.T) {

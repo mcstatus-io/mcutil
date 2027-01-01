@@ -62,38 +62,37 @@ type voteResponse struct {
 
 // SendVote sends a Votifier vote to the specified Minecraft server.
 func SendVote(ctx context.Context, host string, port uint16, opts options.Vote) error {
-	e := make(chan error, 1)
+	err := sendVote(ctx, host, port, opts)
 
-	go func() {
-		e <- sendVote(host, port, opts)
-	}()
-
-	select {
-	case <-ctx.Done():
-		if v := ctx.Err(); v != nil {
-			return v
-		}
-
-		return context.DeadlineExceeded
-	case v := <-e:
-		return v
+	// Sending the vote also fails when the context is done, but with a less useful error
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
+
+	return err
 }
 
-func sendVote(host string, port uint16, opts options.Vote) error {
+func sendVote(ctx context.Context, host string, port uint16, opts options.Vote) error {
 	if len(opts.IPAddress) < 1 {
 		opts.IPAddress = "127.0.0.1"
 	}
 
 	opts.Timeout = cmp.Or(opts.Timeout, defaultTimeout)
 
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), opts.Timeout)
+	dialer := &net.Dialer{Timeout: opts.Timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 
 	if err != nil {
 		return err
 	}
 
 	defer conn.Close()
+
+	// Interrupt any read or write that is still in progress once the context is done, as the vote must not be sent
+	// anymore after that
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+
+	defer stop()
 
 	r := bufio.NewReader(io.LimitReader(conn, receiveLimitBytes))
 

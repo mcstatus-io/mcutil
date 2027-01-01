@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -55,11 +56,14 @@ func serve(t *testing.T, handle func(conn net.Conn)) uint16 {
 	return uint16(ln.Addr().(*net.TCPAddr).Port)
 }
 
-// serveVotifier2 starts a Votifier 2 server that accepts any vote, and returns its port and the payload of the vote.
-func serveVotifier2(t *testing.T) (uint16, <-chan map[string]any) {
+// serveVotifier2 starts a Votifier 2 server that accepts any vote, and returns its port and the payload of the vote. It
+// waits for the delay before it sends the handshake.
+func serveVotifier2(t *testing.T, delay time.Duration) (uint16, <-chan map[string]any) {
 	votes := make(chan map[string]any, 1)
 
 	port := serve(t, func(conn net.Conn) {
+		time.Sleep(delay)
+
 		conn.Write([]byte("VOTIFIER 2 challenge\n"))
 
 		header := make([]byte, 4)
@@ -102,7 +106,7 @@ func TestVoteAddress(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		port, votes := serveVotifier2(t)
+		port, votes := serveVotifier2(t, 0)
 
 		err := vote.SendVote(context.Background(), "127.0.0.1", port, options.Vote{
 			ServiceName: "mcutil",
@@ -124,7 +128,7 @@ func TestVoteAddress(t *testing.T) {
 }
 
 func TestVoteWithoutTimeout(t *testing.T) {
-	port, _ := serveVotifier2(t)
+	port, _ := serveVotifier2(t, 0)
 
 	err := vote.SendVote(context.Background(), "127.0.0.1", port, options.Vote{
 		ServiceName: "mcutil",
@@ -135,6 +139,39 @@ func TestVoteWithoutTimeout(t *testing.T) {
 
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A vote that is sent after it has failed would be counted twice if it is attempted again.
+func TestVoteContextDone(t *testing.T) {
+	port, votes := serveVotifier2(t, time.Millisecond*200)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*50)
+
+	defer cancel()
+
+	start := time.Now()
+
+	err := vote.SendVote(ctx, "127.0.0.1", port, options.Vote{
+		ServiceName: "mcutil",
+		Username:    "PassTheMayo",
+		Token:       "abc123",
+		Timestamp:   time.Now(),
+		Timeout:     time.Second * 5,
+	})
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("unexpected error (expected=%v, received=%v)", context.DeadlineExceeded, err)
+	}
+
+	if elapsed := time.Since(start); elapsed > time.Millisecond*150 {
+		t.Errorf("expected it to stop right away, but it took %s", elapsed)
+	}
+
+	select {
+	case <-votes:
+		t.Error("the vote was sent after the context was done")
+	case <-time.After(time.Millisecond * 400):
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting/colors"
@@ -18,18 +19,19 @@ type Item struct {
 }
 
 // Raw returns the Minecraft encoding of the formatting (§ + formatting codes/color + text).
-func (i Item) Raw() (result string) {
+func (i Item) Raw() string {
+	codes := ""
+
 	if i.Color != nil {
-		result += i.Color.ToRaw()
+		codes += i.Color.ToRaw()
 	}
 
 	for _, decorator := range i.Decorators {
-		result += decorator.ToRaw()
+		codes += decorator.ToRaw()
 	}
 
-	result += i.Text
-
-	return
+	// A new line resets the formatting, so the codes have to be repeated on every line.
+	return codes + strings.ReplaceAll(i.Text, "\n", "\n"+codes)
 }
 
 // Clean returns the text only of the formatting item.
@@ -139,11 +141,28 @@ func (i Item) IsSameAs(j Item) bool {
 func toRaw(tree []Item) string {
 	var result strings.Builder
 
-	for _, v := range tree {
+	for i, v := range tree {
+		if i > 0 && needsReset(tree[i-1], v) {
+			result.WriteString("\u00A7r")
+		}
+
 		result.WriteString(v.Raw())
 	}
 
 	return result.String()
+}
+
+// needsReset returns whether any formatting of the previous item would also apply to the next one, unless it is reset
+// in between them.
+func needsReset(previous, next Item) bool {
+	// Colors and new lines already reset everything before them
+	if next.Color != nil || strings.HasPrefix(next.Text, "\n") {
+		return false
+	}
+
+	return previous.Color != nil || slices.ContainsFunc(previous.Decorators, func(decorator decorators.Decorator) bool {
+		return !contains(next.Decorators, decorator)
+	})
 }
 
 func toClean(tree []Item) string {

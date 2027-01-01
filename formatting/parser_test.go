@@ -3,6 +3,9 @@ package formatting_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,9 +61,23 @@ func TestParse(t *testing.T) {
 		{
 			name:  "reset and new line",
 			input: "\u00A7aA\u00A7rB\u00A7lC\nD",
-			raw:   "\u00A7aAB\u00A7lC\nD",
+			raw:   "\u00A7aA\u00A7rB\u00A7lC\nD",
 			clean: "ABC\nD",
 			html:  `<span><span style="color: #55ff55;">A</span><span>B</span><span style="font-weight: bold;">C</span><span>` + "\nD</span></span>",
+		},
+		{
+			name:  "reset of a decorator",
+			input: "\u00A7lA\u00A7r\u00A7oB",
+			raw:   "\u00A7lA\u00A7r\u00A7oB",
+			clean: "AB",
+			html:  `<span><span style="font-weight: bold;">A</span><span style="font-style: italic;">B</span></span>`,
+		},
+		{
+			name:  "multiple lines in a component",
+			input: map[string]any{"text": "A\nB", "color": "red", "extra": []any{map[string]any{"text": "\nC", "color": "reset"}}},
+			raw:   "\u00A7cA\n\u00A7cB\nC",
+			clean: "A\nB\nC",
+			html:  `<span><span style="color: #ff5555;">A` + "\nB</span><span>\nC</span></span>",
 		},
 		{
 			name:  "repeated decorator",
@@ -102,7 +119,7 @@ func TestParse(t *testing.T) {
 					map[string]any{"text": "D", "color": "unknown"},
 				},
 			},
-			raw:   "\u00A7cAB\u00A7aCD",
+			raw:   "\u00A7cAB\u00A7aC\u00A7rD",
 			clean: "ABCD",
 			html:  `<span><span style="color: #ff5555;">AB</span><span style="color: #55ff55;">C</span><span>D</span></span>`,
 		},
@@ -116,7 +133,7 @@ func TestParse(t *testing.T) {
 					map[string]any{"text": "C"},
 				},
 			},
-			raw:   "\u00A7lAB\u00A7lC",
+			raw:   "\u00A7lA\u00A7rB\u00A7lC",
 			clean: "ABC",
 			html:  `<span><span style="font-weight: bold;">A</span><span>B</span><span style="font-weight: bold;">C</span></span>`,
 		},
@@ -146,7 +163,7 @@ func TestParse(t *testing.T) {
 					"E",
 				},
 			},
-			raw:   "A\u00A7cBCDE",
+			raw:   "A\u00A7cBCD\u00A7rE",
 			clean: "ABCDE",
 			html:  `<span><span>A</span><span style="color: #ff5555;">BCD</span><span>E</span></span>`,
 		},
@@ -195,6 +212,82 @@ func TestParse(t *testing.T) {
 				t.Errorf("unexpected HTML (expected=%q, received=%q)", test.html, res.HTML)
 			}
 		})
+	}
+}
+
+// flatten returns the formatting of every character, except for new lines as they do not have any.
+func flatten(tree []formatting.Item) []string {
+	var result []string
+
+	for _, item := range tree {
+		item.Decorators = slices.Sorted(slices.Values(item.Decorators))
+
+		for _, char := range item.Text {
+			if char == '\n' {
+				continue
+			}
+
+			color := "none"
+
+			if item.Color != nil {
+				color = item.Color.ToHex()
+			}
+
+			result = append(result, fmt.Sprintf("%c %s %v", char, color, item.Decorators))
+		}
+	}
+
+	return result
+}
+
+// The raw text has to represent the same formatting as everything else, so parsing it again must not change anything.
+func TestParseRaw(t *testing.T) {
+	var (
+		random = rand.New(rand.NewSource(1))
+		parts  = []string{"A", "B", "\n", "\u00A7r", "\u00A7c", "\u00A7a", "\u00A7l", "\u00A7o"}
+	)
+
+	randomText := func() string {
+		result := ""
+
+		for range random.Intn(8) {
+			result += parts[random.Intn(len(parts))]
+		}
+
+		return result
+	}
+
+	for range 5000 {
+		inputs := []any{
+			randomText(),
+			map[string]any{
+				"text":  strings.ReplaceAll(randomText(), "\u00A7", ""),
+				"color": "gold",
+				"bold":  random.Intn(2) == 0,
+				"extra": []any{
+					map[string]any{"text": "C\nD", "color": "reset", "italic": random.Intn(2) == 0},
+					randomText(),
+				},
+			},
+		}
+
+		for _, input := range inputs {
+			expected, err := formatting.Parse(input)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			received, err := formatting.Parse(expected.Raw)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !slices.Equal(flatten(received.Tree), flatten(expected.Tree)) {
+				t.Fatalf("%q: %q has a different formatting\nexpected: %v\nreceived: %v", input, expected.Raw, flatten(expected.Tree), flatten(received.Tree))
+			}
+		}
 	}
 }
 

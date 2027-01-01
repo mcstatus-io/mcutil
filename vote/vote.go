@@ -33,6 +33,9 @@ var (
 	ErrTokenRequired = errors.New("vote: server negotiated Votifier 2, but Token option is empty")
 )
 
+// receiveLimitBytes is the most data that is read from a server, which is far more than any valid response needs.
+const receiveLimitBytes = 1 << 16 // 64 Kilobytes
+
 type voteMessage struct {
 	Payload   string `json:"payload"`
 	Signature string `json:"signature"`
@@ -81,7 +84,7 @@ func sendVote(host string, port uint16, opts options.Vote) error {
 
 	defer conn.Close()
 
-	r := bufio.NewReader(conn)
+	r := bufio.NewReader(io.LimitReader(conn, receiveLimitBytes))
 
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return err

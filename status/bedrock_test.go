@@ -38,6 +38,24 @@ func TestBedrockLongServerID(t *testing.T) {
 	}
 }
 
+func TestBedrockMalformedNumbers(t *testing.T) {
+	port := serveBedrock(t, "MCPE;A server;latest;1.21.51;many;20;1;World;Survival;Survival;19132;;")
+
+	resp, err := status.Bedrock(context.Background(), "127.0.0.1", port)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp.ProtocolVersion != nil || resp.OnlinePlayers != nil || resp.GamemodeID != nil {
+		t.Errorf("expected malformed numbers to be left out: %+v", resp)
+	}
+
+	if resp.MaxPlayers == nil || *resp.MaxPlayers != 20 || resp.PortIPv4 == nil || *resp.PortIPv4 != 19132 || resp.MOTD.Clean != "A server\nWorld" {
+		t.Errorf("expected everything else to be returned: %+v", resp)
+	}
+}
+
 func TestBedrockEscapedSemicolon(t *testing.T) {
 	tests := map[string]string{
 		`Survival\; PvP\; Creative`: "Survival; PvP; Creative",

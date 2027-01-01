@@ -197,6 +197,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 
 	var motd string
 
+	// Malformed values are left out, as the server is still online if it sends any
 	for k, value := range splitServerID(serverID) {
 		if len(strings.Trim(value, " ")) < 1 {
 			continue
@@ -217,13 +218,9 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 2:
 			{
-				protocolVersion, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
+				if protocolVersion, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.ProtocolVersion = &protocolVersion
 				}
-
-				response.ProtocolVersion = &protocolVersion
 
 				break
 			}
@@ -235,25 +232,17 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 4:
 			{
-				onlinePlayers, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
+				if onlinePlayers, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.OnlinePlayers = &onlinePlayers
 				}
-
-				response.OnlinePlayers = &onlinePlayers
 
 				break
 			}
 		case 5:
 			{
-				maxPlayers, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
+				if maxPlayers, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.MaxPlayers = &maxPlayers
 				}
-
-				response.MaxPlayers = &maxPlayers
 
 				break
 			}
@@ -277,13 +266,9 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 9:
 			{
-				gamemodeID, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
+				if gamemodeID, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.GamemodeID = &gamemodeID
 				}
-
-				response.GamemodeID = &gamemodeID
 
 				break
 			}

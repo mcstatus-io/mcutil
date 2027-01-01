@@ -3,6 +3,7 @@ package formatting
 import (
 	"fmt"
 	"html"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -106,8 +107,9 @@ func (i Item) HTML() string {
 	if len(styles) > 0 {
 		styleData := ""
 
-		for k, v := range styles {
-			styleData += fmt.Sprintf("%s: %s;", k, v)
+		// The order of a map is random, which would make the result different each time
+		for _, k := range slices.Sorted(maps.Keys(styles)) {
+			styleData += fmt.Sprintf("%s: %s;", k, styles[k])
 		}
 
 		rawStyle = fmt.Sprintf(" style=\"%s\"", styleData)

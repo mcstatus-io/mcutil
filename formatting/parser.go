@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting/colors"
@@ -17,6 +19,10 @@ type Result struct {
 	Clean string `json:"clean"`
 	HTML  string `json:"html"`
 }
+
+// decoratorProperties are the names of the properties for each decorator. They are in a fixed order, as the order of a
+// map is random and would make the result different each time.
+var decoratorProperties = slices.Sorted(maps.Keys(decorators.PropertyMap))
 
 // style is the formatting of a chat component, which its child components inherit.
 type style struct {
@@ -368,15 +374,16 @@ func inheritStyle(parent style, component map[string]any) style {
 	}
 
 	// Decorators
-	for k, v := range decorators.PropertyMap {
-		enabled := contains(parent.Decorators, v)
+	for _, property := range decoratorProperties {
+		decorator := decorators.PropertyMap[property]
+		enabled := contains(parent.Decorators, decorator)
 
-		if value, ok := component[k]; ok {
+		if value, ok := component[property]; ok {
 			enabled = parseBool(value)
 		}
 
 		if enabled {
-			result.Decorators = append(result.Decorators, v)
+			result.Decorators = append(result.Decorators, decorator)
 		}
 	}
 

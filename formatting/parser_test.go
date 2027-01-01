@@ -215,6 +215,37 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// The same input must always have the same result, as a different order would look like the server changed its MOTD.
+func TestParseOrder(t *testing.T) {
+	input := map[string]any{
+		"text":          "A",
+		"color":         "red",
+		"bold":          true,
+		"italic":        true,
+		"obfuscated":    true,
+		"strikethrough": true,
+		"underlined":    true,
+	}
+
+	expected := formatting.Result{
+		Raw:   "\u00A7c\u00A7l\u00A7o\u00A7k\u00A7m\u00A7nA",
+		Clean: "A",
+		HTML:  `<span><span class="minecraft-format-obfuscated" style="color: #ff5555;font-style: italic;font-weight: bold;text-decoration: line-through underline;">A</span></span>`,
+	}
+
+	for range 100 {
+		res, err := formatting.Parse(input)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if res.Raw != expected.Raw || res.Clean != expected.Clean || res.HTML != expected.HTML {
+			t.Fatalf("unexpected result\nexpected: %q, %s\nreceived: %q, %s", expected.Raw, expected.HTML, res.Raw, res.HTML)
+		}
+	}
+}
+
 // flatten returns the formatting of every character, except for new lines as they do not have any.
 func flatten(tree []formatting.Item) []string {
 	var result []string

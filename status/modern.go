@@ -53,18 +53,7 @@ type rawJavaStatus struct {
 		} `json:"modList"`
 		Type string `json:"type"`
 	} `json:"modinfo"`
-	ForgeData struct {
-		Channels []struct {
-			Required bool   `json:"required"`
-			Res      string `json:"res"`
-			Version  string `json:"version"`
-		} `json:"channels"`
-		FMLNetworkVersion int `json:"fmlNetworkVersion"`
-		Mods              []struct {
-			ID      string `json:"modId"`
-			Version string `json:"modmarker"`
-		} `json:"mods"`
-	} `json:"forgeData"`
+	ForgeData rawForgeData `json:"forgeData"`
 }
 
 // Modern retrieves the status of any 1.7+ Minecraft server.
@@ -458,20 +447,8 @@ func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus,
 		}
 	}
 
-	if serverResponse.ForgeData.Mods != nil {
-		mods := make([]response.Mod, 0)
-
-		for _, mod := range serverResponse.ForgeData.Mods {
-			mods = append(mods, response.Mod{
-				ID:      mod.ID,
-				Version: mod.Version,
-			})
-		}
-
-		result.Mods = &response.ModInfo{
-			Type: "FML2",
-			List: mods,
-		}
+	if mods := formatForgeMods(serverResponse.ForgeData); mods != nil {
+		result.Mods = mods
 	}
 
 	return result, nil

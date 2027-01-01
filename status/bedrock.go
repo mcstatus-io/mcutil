@@ -195,11 +195,9 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		Latency:         latency,
 	}
 
-	splitID := strings.Split(serverID, ";")
-
 	var motd string
 
-	for k, value := range splitID {
+	for k, value := range splitServerID(serverID) {
 		if len(strings.Trim(value, " ")) < 1 {
 			continue
 		}
@@ -328,6 +326,44 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 	}
 
 	return &response, nil
+}
+
+// splitServerID splits the server ID into its values, which are separated by semicolons. A semicolon that is a part of
+// a value is escaped with a backslash.
+func splitServerID(serverID string) []string {
+	var (
+		result []string
+		value  strings.Builder
+	)
+
+	for i := 0; i < len(serverID); i++ {
+		switch {
+		case strings.HasPrefix(serverID[i:], `\;`):
+			{
+				value.WriteByte(';')
+
+				i++
+
+				break
+			}
+		case serverID[i] == ';':
+			{
+				result = append(result, value.String())
+
+				value.Reset()
+
+				break
+			}
+		default:
+			{
+				value.WriteByte(serverID[i])
+
+				break
+			}
+		}
+	}
+
+	return append(result, value.String())
 }
 
 func parseBedrockStatusOptions(opts ...options.StatusBedrock) options.StatusBedrock {

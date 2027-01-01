@@ -38,6 +38,35 @@ func TestBedrockLongServerID(t *testing.T) {
 	}
 }
 
+func TestBedrockEscapedSemicolon(t *testing.T) {
+	tests := map[string]string{
+		`Survival\; PvP\; Creative`: "Survival; PvP; Creative",
+		`\;`:                        ";",
+		`A \ backslash`:             `A \ backslash`,
+		`A \\; backslash`:           `A \; backslash`,
+	}
+
+	for name, expected := range tests {
+		port := serveBedrock(t, "MCPE;"+name+";766;1.21.51;3;20;1;;Survival;1;19132;19133;")
+
+		resp, err := status.Bedrock(context.Background(), "127.0.0.1", port)
+
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+
+			continue
+		}
+
+		if resp.MOTD.Clean != expected {
+			t.Errorf("unexpected MOTD (expected=%q, received=%q)", expected, resp.MOTD.Clean)
+		}
+
+		if resp.ProtocolVersion == nil || *resp.ProtocolVersion != 766 || resp.Gamemode == nil || *resp.Gamemode != "Survival" {
+			t.Errorf("%s: unexpected values after the MOTD: %+v", name, resp)
+		}
+	}
+}
+
 func TestBedrock(t *testing.T) {
 	resp, err := status.Bedrock(context.Background(), "lifesteal.net", util.DefaultBedrockPort)
 

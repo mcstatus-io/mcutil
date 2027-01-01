@@ -1,6 +1,7 @@
 package formatting
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -16,9 +17,21 @@ type Result struct {
 	HTML  string `json:"html"`
 }
 
+// style is the formatting of a chat component, which its child components inherit.
+type style struct {
+	Color      *colors.Color
+	Decorators []decorators.Decorator
+}
+
 // Parse parses the formatting of any string or Chat object.
 func Parse(input any) (*Result, error) {
-	tree, err := parseAny(input, nil)
+	return ParseContext(context.Background(), input)
+}
+
+// ParseContext parses the formatting of any string or Chat object, and returns the error of the context
+// if it is done before all of the input is read.
+func ParseContext(ctx context.Context, input any) (*Result, error) {
+	tree, err := parseAny(ctx, make([]Item, 0), input, style{Decorators: make([]decorators.Decorator, 0)})
 
 	if err != nil {
 		return nil, err
@@ -34,79 +47,57 @@ func Parse(input any) (*Result, error) {
 	}, nil
 }
 
-func parseAny(input any, parent map[string]any) ([]Item, error) {
-	result := make([]Item, 0)
+// parseAny appends the items of a string or chat component to the result. Every component appends to the
+// same list, as copying the items of each child into its parent is quadratic when they are deeply nested.
+func parseAny(ctx context.Context, result []Item, input any, parent style) ([]Item, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	switch value := input.(type) {
 	case map[string]any:
 		{
-			// Merge the properties from the parent component into this one.
-			current := mergeChatProperties(parent, value)
+			var (
+				current style = inheritStyle(parent, value)
+				err     error
+			)
 
 			// Only add a new item if there is text in this component, since it is useless
 			// to push a new item that has no displayable text.
-			if text, ok := current["text"].(string); ok {
-				children, err := parseString(text, current)
-
-				if err != nil {
+			if text, ok := value["text"].(string); ok {
+				if result, err = parseString(ctx, result, text, current); err != nil {
 					return nil, err
 				}
-
-				result = append(result, children...)
 			}
 
-			// Iterate over the child components and pass the current component to
-			// them so they can inherit our properties.
-			if extra, ok := current["extra"].([]any); ok {
+			// Iterate over the child components and pass the style of the current component to
+			// them so they can inherit it.
+			if extra, ok := value["extra"].([]any); ok {
 				for _, child := range extra {
-					extraChildren, err := parseAny(child, current)
-
-					if err != nil {
+					if result, err = parseAny(ctx, result, child, current); err != nil {
 						return nil, err
 					}
-
-					result = append(result, extraChildren...)
 				}
 			}
 
-			break
+			return result, nil
 		}
 	case string:
 		{
-			children, err := parseString(value, parent)
-
-			if err != nil {
-				return nil, err
-			}
-
 			// It is possible that a child value of an "extra" property on a chat component may be a string and
-			// not another chat component, so the parents' properties must be inherited on this string as well.
+			// not another chat component, so the parents' style must be inherited on this string as well.
 			// See: https://github.com/mcstatus-io/mcutil/issues/6
-			result = append(result, children...)
-
-			break
+			return parseString(ctx, result, value, parent)
 		}
 	default:
 		return nil, fmt.Errorf("format: unexpected input type: %+v", input)
 	}
-
-	// Remove component items with an empty text, as they do not do anything to the result other
-	// than just wasting space.
-	for i := 0; i < len(result); i++ {
-		if len(result[i].Text) > 0 {
-			continue
-		}
-
-		result = append(result[0:i], result[i+1:]...)
-
-		i--
-	}
-
-	return result, nil
 }
 
-func parseString(text string, props map[string]any) ([]Item, error) {
-	if strings.Contains(text, "\u00A7") {
+// parseString appends the items of a string to the result. Items with an empty text are never added, as they
+// do not do anything to the result other than just wasting space.
+func parseString(ctx context.Context, result []Item, value string, inherited style) ([]Item, error) {
+	if strings.Contains(value, "\u00A7") {
 		// This string uses the old text-based approach to formatting the resulting string. This
 		// system is incompatible with inheriting any chat component properties, and therefore
 		// has its own system of formatting. The text must be 'scanned' over instead. Using a
@@ -116,13 +107,24 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 		// well as a new line ('\n').
 
 		var (
-			tree []Item = make([]Item, 0)
-			item Item   = Item{
-				Text:       "",
+			item Item = Item{
 				Decorators: make([]decorators.Decorator, 0),
 			}
-			r *strings.Reader = strings.NewReader(text)
+			text strings.Builder
+			r    *strings.Reader = strings.NewReader(value)
 		)
+
+		// Adds the current item to the list of items if there is any text on it.
+		pushItem := func() {
+			if text.Len() < 1 {
+				return
+			}
+
+			item.Text = text.String()
+			result = append(result, item)
+
+			text.Reset()
+		}
 
 		// Iterate over the string as long as there still is text to be processed.
 		for r.Len() > 0 {
@@ -141,12 +143,13 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 			// list of items, and set the current one to a new line item with no
 			// properties.
 			if char == '\n' {
-				tree = append(tree, item)
+				pushItem()
 
 				item = Item{
-					Text:       "\n",
 					Decorators: make([]decorators.Decorator, 0),
 				}
+
+				text.WriteRune(char)
 
 				continue
 			}
@@ -154,9 +157,13 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 			// If the current character is also not a formatting code ('§'), add it
 			// to the current item text without doing anything else.
 			if char != '\u00A7' {
-				item.Text += string(char)
+				text.WriteRune(char)
 
 				continue
+			}
+
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 
 			// Since we now know that formatting is being used, read the next character
@@ -184,7 +191,7 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 					// If the current item has no text or decorators, there is no point
 					// in doing anything else except just setting the current item to
 					// the new color.
-					if len(item.Text) == 0 && len(item.Decorators) == 0 {
+					if text.Len() == 0 && len(item.Decorators) == 0 {
 						item.Color = &color
 
 						break
@@ -193,14 +200,11 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 					// Push the current item into the list of items if there is
 					// any text on it, before attempting to apply the color to
 					// the remaining text.
-					if len(item.Text) > 0 {
-						tree = append(tree, item)
-					}
+					pushItem()
 
 					// Reset the current item to use the new color with no extra
 					// decorators.
 					item = Item{
-						Text:       "",
 						Color:      &color,
 						Decorators: make([]decorators.Decorator, 0),
 					}
@@ -216,9 +220,15 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 						break
 					}
 
+					// Repeating a decorator has no effect, and would otherwise let the list
+					// of decorators on every item grow without a limit.
+					if contains(item.Decorators, decorator) {
+						break
+					}
+
 					// If the current item has no text, there is no point in doing anything
 					// else except just pushing the decorator to the item.
-					if len(item.Text) == 0 {
+					if text.Len() == 0 {
 						item.Decorators = append(item.Decorators, decorator)
 
 						break
@@ -226,12 +236,11 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 
 					// Push the current item into the list of items before
 					// creating another item that uses this decorator.
-					tree = append(tree, item)
+					pushItem()
 
 					// Reset the current item to use a clone of the current
 					// item that has the new decorator.
 					item = Item{
-						Text:       "",
 						Color:      item.Color,
 						Decorators: append(item.Decorators, decorator),
 					}
@@ -241,16 +250,15 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 			case 'r':
 				{
 					// Do nothing if there is already no text, color, or decorators.
-					if len(item.Text) == 0 && len(item.Decorators) == 0 && item.Color == nil {
+					if text.Len() == 0 && len(item.Decorators) == 0 && item.Color == nil {
 						break
 					}
 
 					// Append the current item onto the list of items.
-					tree = append(tree, item)
+					pushItem()
 
 					// Reset the current item to have no text, decorators, or color.
 					item = Item{
-						Text:       "",
 						Decorators: make([]decorators.Decorator, 0),
 					}
 
@@ -259,37 +267,20 @@ func parseString(text string, props map[string]any) ([]Item, error) {
 			}
 		}
 
-		return append(tree, item), nil
+		pushItem()
+
+		return result, nil
 	}
 
-	var (
-		color          *colors.Color          = nil
-		decoratorsList []decorators.Decorator = make([]decorators.Decorator, 0)
-	)
-
-	// Color
-	if rawColor, ok := props["color"]; ok {
-		parsed, ok := colors.Parse(rawColor)
-
-		if ok {
-			color = &parsed
-		}
+	if len(value) < 1 {
+		return result, nil
 	}
 
-	// Decorators
-	for k, v := range decorators.PropertyMap {
-		if value, ok := props[k]; ok && parseBool(value) {
-			decoratorsList = append(decoratorsList, v)
-		}
-	}
-
-	return []Item{
-		{
-			Text:       text,
-			Color:      color,
-			Decorators: decoratorsList,
-		},
-	}, nil
+	return append(result, Item{
+		Text:       value,
+		Color:      inherited.Color,
+		Decorators: inherited.Decorators,
+	}), nil
 }
 
 func parseBool(value any) bool {
@@ -310,36 +301,57 @@ func parseBool(value any) bool {
 	}
 }
 
-func mergeChatProperties(parent, child map[string]any) map[string]any {
-	result := make(map[string]any)
-
-	for k, v := range parent {
-		// The "extra" property cannot be inherited, or this will cause an infinite loop.
-		if k == "extra" {
-			continue
-		}
-
-		result[k] = v
+// inheritStyle returns the style of a chat component, which is the style of its parent with any formatting
+// properties of its own applied on top. Only the parsed style is passed on, as inheriting the properties
+// themselves copies and parses everything on the parent again for every child.
+func inheritStyle(parent style, component map[string]any) style {
+	result := style{
+		Color:      parent.Color,
+		Decorators: make([]decorators.Decorator, 0),
 	}
 
-	for k, v := range child {
-		result[k] = v
+	// Color
+	if rawColor, ok := component["color"]; ok {
+		result.Color = nil
+
+		if parsed, ok := colors.Parse(rawColor); ok {
+			result.Color = &parsed
+		}
+	}
+
+	// Decorators
+	for k, v := range decorators.PropertyMap {
+		enabled := contains(parent.Decorators, v)
+
+		if value, ok := component[k]; ok {
+			enabled = parseBool(value)
+		}
+
+		if enabled {
+			result.Decorators = append(result.Decorators, v)
+		}
 	}
 
 	return result
 }
 
+// cleanupTree merges any neighboring items that have the same formatting.
 func cleanupTree(result []Item) []Item {
 	newResult := make([]Item, 0)
 
-	for i := 0; i < len(result); i++ {
-		j := len(newResult) - 1
+	for i := 0; i < len(result); {
+		var (
+			item Item = result[i]
+			text strings.Builder
+		)
 
-		if i != 0 && result[i].IsSameAs(newResult[j]) {
-			newResult[j].Text += result[i].Text
-		} else {
-			newResult = append(newResult, result[i])
+		for ; i < len(result) && result[i].IsSameAs(item); i++ {
+			text.WriteString(result[i].Text)
 		}
+
+		item.Text = text.String()
+		newResult = append(newResult, item)
 	}
+
 	return newResult
 }

@@ -136,32 +136,38 @@ func (i Item) IsSameAs(j Item) bool {
 	return true
 }
 
-func toRaw(tree []Item) (result string) {
+func toRaw(tree []Item) string {
+	var result strings.Builder
+
 	for _, v := range tree {
-		result += v.Raw()
+		result.WriteString(v.Raw())
 	}
 
-	return
+	return result.String()
 }
 
-func toClean(tree []Item) (result string) {
+func toClean(tree []Item) string {
+	var result strings.Builder
+
 	for _, v := range tree {
-		result += v.Clean()
+		result.WriteString(v.Clean())
 	}
 
-	return
+	return result.String()
 }
 
-func toHTML(tree []Item) (result string) {
-	result = "<span>"
+func toHTML(tree []Item) string {
+	var result strings.Builder
+
+	result.WriteString("<span>")
 
 	for _, v := range tree {
-		result += v.HTML()
+		result.WriteString(v.HTML())
 	}
 
-	result += "</span>"
+	result.WriteString("</span>")
 
-	return
+	return result.String()
 }
 
 func contains[T comparable](arr []T, v T) bool {

@@ -1,6 +1,7 @@
 package util
 
 import (
+	"context"
 	"net"
 	"strconv"
 	"strings"
@@ -15,7 +16,13 @@ const (
 
 // LookupSRV resolves any Minecraft SRV record from the DNS of the domain.
 func LookupSRV(host string) (*net.SRV, error) {
-	_, addrs, err := net.LookupSRV("minecraft", "tcp", host)
+	return LookupSRVContext(context.Background(), host)
+}
+
+// LookupSRVContext resolves any Minecraft SRV record from the DNS of the domain, and stops as soon as the
+// context is done.
+func LookupSRVContext(ctx context.Context, host string) (*net.SRV, error) {
+	_, addrs, err := net.DefaultResolver.LookupSRV(ctx, "minecraft", "tcp", host)
 
 	if err != nil {
 		return nil, err

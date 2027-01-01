@@ -73,7 +73,7 @@ func Modern(ctx context.Context, hostname string, port uint16, options ...option
 	go func() {
 		defer recoverToError(e)
 
-		result, err := getStatusModern(hostname, port, options...)
+		result, err := getStatusModern(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -92,11 +92,16 @@ func Modern(ctx context.Context, hostname string, port uint16, options ...option
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func getStatusModern(hostname string, port uint16, options ...options.StatusModern) (*response.StatusModern, error) {
+func getStatusModern(ctx context.Context, hostname string, port uint16, options ...options.StatusModern) (*response.StatusModern, error) {
 	var (
 		opts                                   = parseJavaStatusOptions(options...)
 		connectionHostname string              = hostname
@@ -108,7 +113,7 @@ func getStatusModern(hostname string, port uint16, options ...options.StatusMode
 	)
 
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(connectionHostname) == nil {
-		record, err := util.LookupSRV(hostname)
+		record, err := util.LookupSRVContext(ctx, hostname)
 
 		if err == nil && record != nil {
 			connectionHostname = record.Target
@@ -127,7 +132,8 @@ func getStatusModern(hostname string, port uint16, options ...options.StatusMode
 		}
 	}
 
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))), opts.Timeout)
+	dialer := &net.Dialer{Timeout: opts.Timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
 
 	if err != nil {
 		return nil, err
@@ -139,13 +145,18 @@ func getStatusModern(hostname string, port uint16, options ...options.StatusMode
 
 	defer conn.Close()
 
+	// Interrupt any read or write that is still in progress once the context is done
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+
+	defer stop()
+
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
 
-	if err = writeJavaStatusHandshakePacket(conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
+	if err = writeJavaStatusHandshakePacket(ctx, conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
 		return nil, err
 	}
 
@@ -197,7 +208,7 @@ func getStatusModern(hostname string, port uint16, options ...options.StatusMode
 		latency = time.Since(receiveStart)
 	}
 
-	return formatJavaStatusResponse(rawResponse, srvRecord, latency)
+	return formatJavaStatusResponse(ctx, rawResponse, srvRecord, latency)
 }
 
 func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {
@@ -209,7 +220,7 @@ func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {
 }
 
 // https://wiki.vg/Server_List_Ping#Handshake
-func writeJavaStatusHandshakePacket(w io.Writer, protocolVersion int32, hostname string, port uint16) error {
+func writeJavaStatusHandshakePacket(ctx context.Context, w io.Writer, protocolVersion int32, hostname string, port uint16) error {
 	buf := &bytes.Buffer{}
 
 	// Packet ID - varint
@@ -227,7 +238,7 @@ func writeJavaStatusHandshakePacket(w io.Writer, protocolVersion int32, hostname
 	// attempted.
 	{
 		if net.ParseIP(hostname) != nil {
-			results, err := net.LookupAddr(hostname)
+			results, err := net.DefaultResolver.LookupAddr(ctx, hostname)
 
 			if err == nil && len(results) > 0 {
 				hostname = results[0]
@@ -357,8 +368,8 @@ func readJavaStatusPongPacket(r io.Reader, payload int64) error {
 	return nil
 }
 
-func formatJavaStatusResponse(serverResponse rawJavaStatus, srvRecord *response.SRVRecord, latency time.Duration) (*response.StatusModern, error) {
-	motd, err := formatting.Parse(serverResponse.Description)
+func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus, srvRecord *response.SRVRecord, latency time.Duration) (*response.StatusModern, error) {
+	motd, err := formatting.ParseContext(ctx, serverResponse.Description)
 
 	if err != nil {
 		return nil, err
@@ -368,7 +379,7 @@ func formatJavaStatusResponse(serverResponse rawJavaStatus, srvRecord *response.
 
 	if serverResponse.Players.Sample != nil {
 		for _, player := range serverResponse.Players.Sample {
-			name, err := formatting.Parse(player.Name)
+			name, err := formatting.ParseContext(ctx, player.Name)
 
 			if err != nil {
 				return nil, err
@@ -387,7 +398,7 @@ func formatJavaStatusResponse(serverResponse rawJavaStatus, srvRecord *response.
 		}
 	}
 
-	version, err := formatting.Parse(serverResponse.Version.Name)
+	version, err := formatting.ParseContext(ctx, serverResponse.Version.Name)
 
 	if err != nil {
 		return nil, err

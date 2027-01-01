@@ -20,7 +20,7 @@ func ModernRaw(ctx context.Context, hostname string, port uint16, options ...opt
 	go func() {
 		defer recoverToError(e)
 
-		result, err := getStatusRaw(hostname, port, options...)
+		result, err := getStatusRaw(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -39,11 +39,16 @@ func ModernRaw(ctx context.Context, hostname string, port uint16, options ...opt
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func getStatusRaw(hostname string, port uint16, options ...options.StatusModern) (map[string]any, error) {
+func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...options.StatusModern) (map[string]any, error) {
 	var (
 		opts                              = parseJavaStatusOptions(options...)
 		connectionHostname                = hostname
@@ -53,7 +58,7 @@ func getStatusRaw(hostname string, port uint16, options ...options.StatusModern)
 	)
 
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(connectionHostname) == nil {
-		record, err := util.LookupSRV(hostname)
+		record, err := util.LookupSRVContext(ctx, hostname)
 
 		if err == nil && record != nil {
 			connectionHostname = record.Target
@@ -61,7 +66,8 @@ func getStatusRaw(hostname string, port uint16, options ...options.StatusModern)
 		}
 	}
 
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))), opts.Timeout)
+	dialer := &net.Dialer{Timeout: opts.Timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
 
 	if err != nil {
 		return nil, err
@@ -69,13 +75,18 @@ func getStatusRaw(hostname string, port uint16, options ...options.StatusModern)
 
 	defer conn.Close()
 
+	// Interrupt any read or write that is still in progress once the context is done
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+
+	defer stop()
+
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
 
-	if err = writeJavaStatusHandshakePacket(conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
+	if err = writeJavaStatusHandshakePacket(ctx, conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
 		return nil, err
 	}
 

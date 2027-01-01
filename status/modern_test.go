@@ -3,6 +3,8 @@ package status_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -104,5 +106,51 @@ func TestModernIPv6(t *testing.T) {
 
 	if resp.Players.Online == nil || *resp.Players.Online != 3 {
 		t.Fatalf("expected 3 players online, got %+v", resp.Players)
+	}
+}
+
+func TestModernContextCancelled(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer ln.Close()
+
+	closed := make(chan struct{})
+
+	go func() {
+		conn, err := ln.Accept()
+
+		if err != nil {
+			return
+		}
+
+		defer conn.Close()
+
+		// Never answer, and read until the client hangs up
+		io.Copy(io.Discard, conn)
+		close(closed)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*100)
+
+	defer cancel()
+
+	_, err = status.Modern(ctx, "127.0.0.1", uint16(ln.Addr().(*net.TCPAddr).Port), options.StatusModern{
+		Timeout:           time.Second * 30,
+		ProtocolVersion:   -1,
+		ReceiveLimitBytes: 1 << 20,
+	})
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected the error of the context, got %v", err)
+	}
+
+	select {
+	case <-closed:
+	case <-time.After(time.Second * 5):
+		t.Fatal("the connection is still open after the context was done")
 	}
 }

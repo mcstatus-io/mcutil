@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting/colors"
 	"github.com/mcstatus-io/mcutil/v4/formatting/decorators"
@@ -232,7 +233,8 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 				return nil, err
 			}
 
-			switch code {
+			// The game does not differentiate between lowercase and uppercase codes either
+			switch code = unicode.ToLower(code); code {
 			case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g':
 				{
 					// Parse the color code

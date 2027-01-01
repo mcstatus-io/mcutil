@@ -66,6 +66,13 @@ func TestParse(t *testing.T) {
 			html:  `<span><span style="color: #55ff55;">A</span><span>B</span><span style="font-weight: bold;">C</span><span>` + "\nD</span></span>",
 		},
 		{
+			name:  "uppercase codes",
+			input: "\u00A7CA\u00A7LB\u00A7RC",
+			raw:   "\u00A7cA\u00A7c\u00A7lB\u00A7rC",
+			clean: "ABC",
+			html:  `<span><span style="color: #ff5555;">A</span><span style="color: #ff5555;font-weight: bold;">B</span><span>C</span></span>`,
+		},
+		{
 			name:  "reset of a decorator",
 			input: "\u00A7lA\u00A7r\u00A7oB",
 			raw:   "\u00A7lA\u00A7r\u00A7oB",

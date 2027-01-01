@@ -39,6 +39,27 @@ func TestFullManyPlayers(t *testing.T) {
 	}
 }
 
+// The official server sends text as ISO 8859-1, but other server software such as PocketMine-MP sends it as UTF-8.
+func TestFullEncoding(t *testing.T) {
+	tests := map[string]string{
+		"A Minecraft Server":         "A Minecraft Server",
+		"\xA7aCaf\xE9":               "\u00A7aCaf\u00E9",
+		"\u00A7aCaf\u00E9":           "\u00A7aCaf\u00E9",
+		"\u30B5\u30FC\u30D0\u30FC":   "\u30B5\u30FC\u30D0\u30FC",
+		"\xA7a\xA7lBold \xBB server": "\u00A7a\u00A7lBold \u00BB server",
+	}
+
+	for text, expected := range tests {
+		resp, err := query.Full(context.Background(), "127.0.0.1", serve(t, fullStat([]string{"hostname", text}, []string{text})))
+
+		if err != nil {
+			t.Errorf("%q: %v", text, err)
+		} else if resp.Data["hostname"] != expected || !slices.Equal(resp.Players, []string{expected}) {
+			t.Errorf("%q: unexpected text (expected=%q, received=%q and %q)", text, expected, resp.Data["hostname"], resp.Players)
+		}
+	}
+}
+
 func TestFullEmptyOptions(t *testing.T) {
 	port := serve(t, fullStat([]string{"hostname", "A Minecraft Server"}, nil))
 

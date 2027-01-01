@@ -8,6 +8,7 @@ import (
 	"net"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
@@ -24,7 +25,13 @@ var (
 	magic = []byte{0xFE, 0xFD}
 )
 
-func convertISO8859ToUTF8(data []byte) string {
+// decodeText returns the text as UTF-8. The official server sends text as ISO 8859-1, but other server software such as
+// PocketMine-MP sends it as UTF-8. Any text that is not ASCII is almost never valid in both of them.
+func decodeText(data []byte) string {
+	if utf8.Valid(data) {
+		return string(data)
+	}
+
 	result := make([]rune, len(data))
 
 	for i, b := range data {
@@ -51,7 +58,7 @@ func readNTString(r io.Reader) (string, error) {
 		data = append(data, chunk...)
 	}
 
-	return convertISO8859ToUTF8(data), nil
+	return decodeText(data), nil
 }
 
 // requestChallengeToken performs the handshake, which returns the token that the server requires in any other request.

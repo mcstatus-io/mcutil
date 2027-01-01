@@ -13,6 +13,11 @@ const (
 	packetTypeLoginResponse = 2
 	packetTypeLogin         = 3
 
+	// packetTypeMarker is not a type that the server knows of, which makes it respond with an error.
+	packetTypeMarker = 200
+
+	// maxPayloadLength is the amount of characters that the server splits a longer response at.
+	maxPayloadLength = 4096
 	// minPacketLength is the size of the request ID and type fields that every packet length includes.
 	minPacketLength = 8
 	// maxPacketLength is the largest packet length accepted from the server.

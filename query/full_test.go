@@ -39,6 +39,14 @@ func TestFullManyPlayers(t *testing.T) {
 	}
 }
 
+func TestFullEmptyOptions(t *testing.T) {
+	port := serve(t, fullStat([]string{"hostname", "A Minecraft Server"}, nil))
+
+	if _, err := query.Full(context.Background(), "127.0.0.1", port, options.Query{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFull(t *testing.T) {
 	resp, err := query.Full(context.Background(), "demo.mcstatus.io", util.DefaultJavaPort)
 

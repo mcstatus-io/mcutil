@@ -10,42 +10,52 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
-	"github.com/mcstatus-io/mcutil/v4/response"
 	"github.com/mcstatus-io/mcutil/v4/status"
 	"github.com/mcstatus-io/mcutil/v4/util"
 )
 
-// bedrockStatus returns the status of a server that responds with the server ID, and with its length as the length.
-func bedrockStatus(t *testing.T, serverID string, length int) (*response.StatusBedrock, error) {
+// unconnectedPong returns an unconnected pong packet with the server ID, which declares the length for it.
+func unconnectedPong(serverID string, length int) []byte {
+	packet := &bytes.Buffer{}
+
+	// Type, time, server GUID and magic
+	packet.WriteByte(0x1C)
+	packet.Write(make([]byte, 32))
+
+	binary.Write(packet, binary.BigEndian, uint16(length))
+	packet.WriteString(serverID)
+
+	return packet.Bytes()
+}
+
+// serveUDP starts a server that responds to every packet with the response, and returns its port.
+func serveUDP(t *testing.T, response []byte) uint16 {
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	defer conn.Close()
+	t.Cleanup(func() { conn.Close() })
 
 	go func() {
-		_, address, err := conn.ReadFrom(make([]byte, 64))
+		for {
+			_, address, err := conn.ReadFrom(make([]byte, 64))
 
-		if err != nil {
-			return
+			if err != nil {
+				return
+			}
+
+			conn.WriteTo(response, address)
 		}
-
-		// Unconnected pong packet: type, time, server GUID, magic, then the server ID
-		packet := &bytes.Buffer{}
-		packet.WriteByte(0x1C)
-		packet.Write(make([]byte, 32))
-		binary.Write(packet, binary.BigEndian, uint16(length))
-		packet.WriteString(serverID)
-
-		conn.WriteTo(packet.Bytes(), address)
 	}()
 
-	return status.Bedrock(context.Background(), "127.0.0.1", uint16(conn.LocalAddr().(*net.UDPAddr).Port), options.StatusBedrock{
-		Timeout:           time.Second,
-		ReceiveLimitBytes: 1 << 20,
-	})
+	return uint16(conn.LocalAddr().(*net.UDPAddr).Port)
+}
+
+// serveBedrock starts a Bedrock Edition server with the server ID, and returns its port.
+func serveBedrock(t *testing.T, serverID string) uint16 {
+	return serveUDP(t, unconnectedPong(serverID, len(serverID)))
 }
 
 func TestBedrockLongServerID(t *testing.T) {
@@ -54,7 +64,12 @@ func TestBedrockLongServerID(t *testing.T) {
 
 	// A server can also declare a longer length than what it sends
 	for _, length := range []int{len(serverID), len(serverID) + 10} {
-		resp, err := bedrockStatus(t, serverID, length)
+		port := serveUDP(t, unconnectedPong(serverID, length))
+
+		resp, err := status.Bedrock(context.Background(), "127.0.0.1", port, options.StatusBedrock{
+			Timeout:           time.Second,
+			ReceiveLimitBytes: 1 << 20,
+		})
 
 		if err != nil {
 			t.Fatal(err)

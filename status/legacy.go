@@ -1,6 +1,7 @@
 package status
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -248,5 +249,9 @@ func parseJavaStatusLegacyOptions(opts ...options.StatusLegacy) options.StatusLe
 		return defaultJavaStatusLegacyOptions
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultJavaStatusLegacyOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultJavaStatusLegacyOptions.ReceiveLimitBytes)
+
+	return result
 }

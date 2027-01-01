@@ -2,6 +2,7 @@ package status
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -220,7 +221,11 @@ func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {
 		return defaultJavaStatusOptions
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultJavaStatusOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultJavaStatusOptions.ReceiveLimitBytes)
+
+	return result
 }
 
 // https://wiki.vg/Server_List_Ping#Handshake

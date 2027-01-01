@@ -2,6 +2,7 @@ package rcon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -366,5 +367,8 @@ func parseOptions(opts ...options.RCON) options.RCON {
 		return defaultOptions
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultOptions.Timeout)
+
+	return result
 }

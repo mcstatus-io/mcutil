@@ -2,6 +2,7 @@ package status
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -337,5 +338,9 @@ func parseBedrockStatusOptions(opts ...options.StatusBedrock) options.StatusBedr
 		return options
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultBedrockStatusOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultBedrockStatusOptions.ReceiveLimitBytes)
+
+	return result
 }

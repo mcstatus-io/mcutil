@@ -123,6 +123,21 @@ func TestVoteAddress(t *testing.T) {
 	}
 }
 
+func TestVoteWithoutTimeout(t *testing.T) {
+	port, _ := serveVotifier2(t)
+
+	err := vote.SendVote(context.Background(), "127.0.0.1", port, options.Vote{
+		ServiceName: "mcutil",
+		Username:    "PassTheMayo",
+		Token:       "abc123",
+		Timestamp:   time.Now(),
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVoteReceiveLimit(t *testing.T) {
 	const totalBytes = 1 << 26 // 64 Megabytes
 

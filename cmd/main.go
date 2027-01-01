@@ -138,8 +138,7 @@ func main() {
 	case "nethernet":
 		{
 			result, err = status.NetherNet(ctx, host, port, options.StatusNetherNet{
-				Timeout:           time.Duration(opts.Timeout) * time.Second,
-				ReceiveLimitBytes: 1 << 20,
+				Timeout: time.Duration(opts.Timeout) * time.Second,
 			})
 
 			break

@@ -241,7 +241,7 @@ func main() {
         ServiceName: "my-service",    // Required
         Username:    "PassTheMayo",   // Required
         Timestamp:   time.Now(),      // Required
-        Timeout:     time.Second * 5, // Required
+        Timeout:     time.Second * 5, // Optional
 
         // Votifier 1
         PublicKey: "...", // Required

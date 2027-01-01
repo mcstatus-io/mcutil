@@ -4,7 +4,8 @@ import (
 	"time"
 )
 
-// StatusModern is the options used by the status.Modern() function.
+// StatusModern is the options used by the status.Modern() function. Timeout and ReceiveLimitBytes use their default
+// value if they are not set.
 type StatusModern struct {
 	EnableSRV         bool
 	Timeout           time.Duration
@@ -14,7 +15,8 @@ type StatusModern struct {
 	Debug             bool
 }
 
-// StatusLegacy is the options used by the status.Legacy() function.
+// StatusLegacy is the options used by the status.Legacy() function. Timeout and ReceiveLimitBytes use their default
+// value if they are not set.
 type StatusLegacy struct {
 	EnableSRV         bool
 	Timeout           time.Duration
@@ -22,14 +24,16 @@ type StatusLegacy struct {
 	ReceiveLimitBytes int64
 }
 
-// StatusBedrock is the options used by the status.Bedrock() function.
+// StatusBedrock is the options used by the status.Bedrock() function. Timeout and ReceiveLimitBytes use their default
+// value if they are not set.
 type StatusBedrock struct {
 	Timeout           time.Duration
 	ClientGUID        int64
 	ReceiveLimitBytes int64
 }
 
-// StatusNetherNet is the options used by the status.NetherNet() function.
+// StatusNetherNet is the options used by the status.NetherNet() function. Timeout and ReceiveLimitBytes use their
+// default value if they are not set.
 type StatusNetherNet struct {
 	Timeout           time.Duration
 	ReceiveLimitBytes int64

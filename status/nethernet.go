@@ -1,6 +1,7 @@
 package status
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,7 +94,11 @@ func parseNetherNetStatusOptions(opts ...options.StatusNetherNet) options.Status
 		return defaultNetherNetStatusOptions
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultNetherNetStatusOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultNetherNetStatusOptions.ReceiveLimitBytes)
+
+	return result
 }
 
 // https://mojang.github.io/bedrock-protocol-docs/guides/nether-net-onboarding-guide/#capability-check-and-server-info

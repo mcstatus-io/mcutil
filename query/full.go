@@ -2,6 +2,7 @@ package query
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -265,6 +266,8 @@ func parseQueryOptions(opts ...options.Query) options.Query {
 	}
 
 	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultQueryOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultQueryOptions.ReceiveLimitBytes)
 	result.SessionID &= 0x0F0F0F0F
 
 	return result

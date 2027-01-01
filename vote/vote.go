@@ -3,6 +3,7 @@ package vote
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -33,8 +34,12 @@ var (
 	ErrTokenRequired = errors.New("vote: server negotiated Votifier 2, but Token option is empty")
 )
 
-// receiveLimitBytes is the most data that is read from a server, which is far more than any valid response needs.
-const receiveLimitBytes = 1 << 16 // 64 Kilobytes
+const (
+	// defaultTimeout is the timeout that is used if the Timeout option is not set.
+	defaultTimeout = time.Second * 5
+	// receiveLimitBytes is the most data that is read from a server, which is far more than any valid response needs.
+	receiveLimitBytes = 1 << 16 // 64 Kilobytes
+)
 
 type voteMessage struct {
 	Payload   string `json:"payload"`
@@ -79,6 +84,8 @@ func sendVote(host string, port uint16, opts options.Vote) error {
 	if len(opts.IPAddress) < 1 {
 		opts.IPAddress = "127.0.0.1"
 	}
+
+	opts.Timeout = cmp.Or(opts.Timeout, defaultTimeout)
 
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), opts.Timeout)
 

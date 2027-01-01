@@ -1,6 +1,7 @@
 package status
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/binary"
@@ -16,6 +17,13 @@ import (
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 	"github.com/mcstatus-io/mcutil/v4/util"
+)
+
+const (
+	// minLegacyProtocolVersion is the protocol version of the first release of Minecraft 1.6.
+	minLegacyProtocolVersion = 73
+	// maxLegacyProtocolVersion is the largest protocol version that fits into a legacy ping.
+	maxLegacyProtocolVersion = 127
 )
 
 var (
@@ -93,12 +101,8 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 		return nil, err
 	}
 
-	// Client to server packet
-	// https://wiki.vg/Server_List_Ping#Client_to_server
-	{
-		if _, err = conn.Write([]byte{0xFE, 0x01}); err != nil {
-			return nil, err
-		}
+	if err = writeLegacyPing(conn, opts.ProtocolVersion, connectionHostname, connectionPort); err != nil {
+		return nil, err
 	}
 
 	var (
@@ -245,6 +249,73 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 			Latency:   latency,
 		}, nil
 	}
+}
+
+// writeLegacyPing writes the packets that request the status.
+// https://wiki.vg/Server_List_Ping#Client_to_server
+func writeLegacyPing(w io.Writer, protocolVersion int, hostname string, port uint16) error {
+	buf := &bytes.Buffer{}
+
+	// Packet type and payload - bytes
+	if _, err := buf.Write([]byte{0xFE, 0x01}); err != nil {
+		return err
+	}
+
+	// Servers on 1.6 wait for another packet with the details of the connection, and only respond without it after more
+	// than a second. This is not sent by default, as some of the older servers do not respond at all if it is.
+	if protocolVersion >= minLegacyProtocolVersion && protocolVersion <= maxLegacyProtocolVersion {
+		// Packet type - byte
+		if err := buf.WriteByte(0xFA); err != nil {
+			return err
+		}
+
+		// Channel - string
+		if err := writeLegacyString(buf, "MC|PingHost"); err != nil {
+			return err
+		}
+
+		data := &bytes.Buffer{}
+
+		// Protocol version - byte
+		if err := data.WriteByte(byte(protocolVersion)); err != nil {
+			return err
+		}
+
+		// Host - string
+		if err := writeLegacyString(data, hostname); err != nil {
+			return err
+		}
+
+		// Port - int32
+		if err := binary.Write(data, binary.BigEndian, int32(port)); err != nil {
+			return err
+		}
+
+		// Data length - uint16
+		if err := binary.Write(buf, binary.BigEndian, uint16(data.Len())); err != nil {
+			return err
+		}
+
+		if _, err := io.Copy(buf, data); err != nil {
+			return err
+		}
+	}
+
+	_, err := io.Copy(w, buf)
+
+	return err
+}
+
+// writeLegacyString writes a string in the format of the protocol before 1.7, which is its length and then the text in
+// UTF-16.
+func writeLegacyString(w io.Writer, value string) error {
+	data := utf16.Encode([]rune(value))
+
+	if err := binary.Write(w, binary.BigEndian, uint16(len(data))); err != nil {
+		return err
+	}
+
+	return binary.Write(w, binary.BigEndian, data)
 }
 
 func parseJavaStatusLegacyOptions(opts ...options.StatusLegacy) options.StatusLegacy {

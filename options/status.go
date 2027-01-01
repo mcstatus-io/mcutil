@@ -16,7 +16,8 @@ type StatusModern struct {
 }
 
 // StatusLegacy is the options used by the status.Legacy() function. Timeout and ReceiveLimitBytes use their default
-// value if they are not set.
+// value if they are not set. ProtocolVersion is only sent if it belongs to Minecraft 1.6 (73 to 78), as servers on these
+// versions take over a second to respond without it.
 type StatusLegacy struct {
 	EnableSRV         bool
 	Timeout           time.Duration

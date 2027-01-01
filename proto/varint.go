@@ -41,7 +41,8 @@ func ReadVarInt(r io.Reader) (int32, error) {
 // WriteVarInt writes a variable-length integer to the binary writer.
 func WriteVarInt(val int32, w io.Writer) error {
 	for {
-		if (val & 0x80) == 0 {
+		// This is the last byte if there is nothing left above the lowest 7 bits
+		if (val &^ 0x7F) == 0 {
 			_, err := w.Write([]byte{byte(val)})
 
 			return err

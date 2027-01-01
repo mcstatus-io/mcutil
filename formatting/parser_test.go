@@ -70,6 +70,28 @@ func TestParse(t *testing.T) {
 			html:  `<span><span style="text-decoration: line-through;">AB</span></span>`,
 		},
 		{
+			name:  "ends with a formatting symbol",
+			input: "\u00A7aA server\u00A7",
+			raw:   "\u00A7aA server",
+			clean: "A server",
+			html:  `<span><span style="color: #55ff55;">A server</span></span>`,
+		},
+		{
+			name:  "only a formatting symbol",
+			input: "\u00A7",
+			html:  "<span></span>",
+		},
+		{
+			name: "child ends with a formatting symbol",
+			input: map[string]any{
+				"text":  "A\u00A7",
+				"extra": []any{"B"},
+			},
+			raw:   "AB",
+			clean: "AB",
+			html:  "<span><span>AB</span></span>",
+		},
+		{
 			name: "inherited style",
 			input: map[string]any{
 				"text":  "A",

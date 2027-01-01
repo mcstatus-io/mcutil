@@ -166,16 +166,18 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 				return nil, err
 			}
 
+			// Ignore a '§' at the very end of the string, as there is no code after it
+			// to apply. The game does not display it either.
+			if r.Len() < 1 {
+				break
+			}
+
 			// Since we now know that formatting is being used, read the next character
 			// to check what formatting to apply.
-			code, n, err := r.ReadRune()
+			code, _, err := r.ReadRune()
 
 			if err != nil {
 				return nil, err
-			}
-
-			if n < 1 {
-				break
 			}
 
 			switch code {

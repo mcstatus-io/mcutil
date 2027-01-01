@@ -42,7 +42,7 @@ func Legacy(ctx context.Context, hostname string, port uint16, options ...option
 	go func() {
 		defer recoverToError(e)
 
-		result, err := getStatusLegacy(hostname, port, options...)
+		result, err := getStatusLegacy(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -61,11 +61,16 @@ func Legacy(ctx context.Context, hostname string, port uint16, options ...option
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func getStatusLegacy(hostname string, port uint16, options ...options.StatusLegacy) (*response.StatusLegacy, error) {
+func getStatusLegacy(ctx context.Context, hostname string, port uint16, options ...options.StatusLegacy) (*response.StatusLegacy, error) {
 	var (
 		opts                                   = parseJavaStatusLegacyOptions(options...)
 		connectionHostname                     = hostname
@@ -74,7 +79,7 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 	)
 
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(connectionHostname) == nil {
-		record, err := util.LookupSRV(hostname)
+		record, err := util.LookupSRVContext(ctx, hostname)
 
 		if err == nil && record != nil {
 			connectionHostname = record.Target
@@ -87,13 +92,19 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 		}
 	}
 
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))), opts.Timeout)
+	dialer := &net.Dialer{Timeout: opts.Timeout}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
 
 	if err != nil {
 		return nil, err
 	}
 
 	defer conn.Close()
+
+	// Interrupt any read or write that is still in progress once the context is done
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+
+	defer stop()
 
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 

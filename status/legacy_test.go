@@ -2,10 +2,12 @@ package status_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/status"
@@ -66,6 +68,46 @@ func TestLegacyProtocolVersion(t *testing.T) {
 		if value := <-request; value != expected {
 			t.Errorf("unexpected request with protocol version %d (expected=%s, received=%s)", protocolVersion, expected, value)
 		}
+	}
+}
+
+func TestLegacyContextCancelled(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer ln.Close()
+
+	closed := make(chan struct{})
+
+	go func() {
+		conn, err := ln.Accept()
+
+		if err != nil {
+			return
+		}
+
+		defer conn.Close()
+
+		// Never answer, and read until the client hangs up
+		io.Copy(io.Discard, conn)
+		close(closed)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*100)
+
+	defer cancel()
+
+	if _, err := status.Legacy(ctx, "127.0.0.1", uint16(ln.Addr().(*net.TCPAddr).Port), options.StatusLegacy{Timeout: time.Second * 30}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unexpected error (expected=%v, received=%v)", context.DeadlineExceeded, err)
+	}
+
+	select {
+	case <-closed:
+	case <-time.After(time.Second * 2):
+		t.Fatal("the connection is still open after the context was done")
 	}
 }
 

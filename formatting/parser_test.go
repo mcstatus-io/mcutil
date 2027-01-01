@@ -121,6 +121,46 @@ func TestParse(t *testing.T) {
 			html:  `<span><span style="font-weight: bold;">A</span><span>B</span><span style="font-weight: bold;">C</span></span>`,
 		},
 		{
+			name:  "missing",
+			input: nil,
+			html:  "<span></span>",
+		},
+		{
+			name: "list",
+			input: []any{
+				map[string]any{"text": "A", "color": "red"},
+				"B",
+				map[string]any{"text": "C", "color": "green"},
+			},
+			raw:   "\u00A7cAB\u00A7aC",
+			clean: "ABC",
+			html:  `<span><span style="color: #ff5555;">AB</span><span style="color: #55ff55;">C</span></span>`,
+		},
+		{
+			name: "nested lists",
+			input: map[string]any{
+				"text": "A",
+				"extra": []any{
+					[]any{[]any{map[string]any{"text": "B", "color": "red"}, "C"}, "D"},
+					[]any{},
+					"E",
+				},
+			},
+			raw:   "A\u00A7cBCDE",
+			clean: "ABCDE",
+			html:  `<span><span>A</span><span style="color: #ff5555;">BCD</span><span>E</span></span>`,
+		},
+		{
+			name: "other values",
+			input: map[string]any{
+				"text":  "Players: ",
+				"extra": []any{float64(1000000), nil, map[string]any{"text": 2.5}, true},
+			},
+			raw:   "Players: 10000002.5true",
+			clean: "Players: 10000002.5true",
+			html:  "<span><span>Players: 10000002.5true</span></span>",
+		},
+		{
 			name: "child without text",
 			input: map[string]any{
 				"text": "A",
@@ -181,10 +221,17 @@ func TestParseLargeInput(t *testing.T) {
 		nested = map[string]any{"extra": []any{nested}}
 	}
 
+	nestedLists := []any{map[string]any{"text": "A", "bold": true}}
+
+	for range 9000 {
+		nestedLists = []any{nestedLists, "A"}
+	}
+
 	tests := []struct {
 		name  string
 		input any
 	}{
+		{"nested lists", children(nestedLists, 10)},
 		{"items without text", repeat("\u00A7l\u00A7r", receiveLimitBytes)},
 		{"long text", "\u00A7a" + repeat("A", receiveLimitBytes)},
 		{"same color", repeat("\u00A7cA", receiveLimitBytes)},

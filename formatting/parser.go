@@ -2,6 +2,7 @@ package formatting
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -31,7 +32,7 @@ func Parse(input any) (*Result, error) {
 // ParseContext parses the formatting of any string or Chat object, and returns the error of the context
 // if it is done before all of the input is read.
 func ParseContext(ctx context.Context, input any) (*Result, error) {
-	tree, err := parseAny(ctx, make([]Item, 0), input, style{Decorators: make([]decorators.Decorator, 0)})
+	tree, _, err := parseAny(ctx, make([]Item, 0), input, style{Decorators: make([]decorators.Decorator, 0)})
 
 	if err != nil {
 		return nil, err
@@ -47,11 +48,12 @@ func ParseContext(ctx context.Context, input any) (*Result, error) {
 	}, nil
 }
 
-// parseAny appends the items of a string or chat component to the result. Every component appends to the
-// same list, as copying the items of each child into its parent is quadratic when they are deeply nested.
-func parseAny(ctx context.Context, result []Item, input any, parent style) ([]Item, error) {
+// parseAny appends the items of a string or chat component to the result, and returns its style as well. Every
+// component appends to the same list, as copying the items of each child into its parent is quadratic when they are
+// deeply nested.
+func parseAny(ctx context.Context, result []Item, input any, parent style) ([]Item, style, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, style{}, err
 	}
 
 	switch value := input.(type) {
@@ -64,9 +66,10 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 
 			// Only add a new item if there is text in this component, since it is useless
 			// to push a new item that has no displayable text.
-			if text, ok := value["text"].(string); ok {
-				if result, err = parseString(ctx, result, text, current); err != nil {
-					return nil, err
+			switch value["text"].(type) {
+			case string, bool, float64:
+				if result, _, err = parseAny(ctx, result, value["text"], current); err != nil {
+					return nil, style{}, err
 				}
 			}
 
@@ -74,23 +77,66 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 			// them so they can inherit it.
 			if extra, ok := value["extra"].([]any); ok {
 				for _, child := range extra {
-					if result, err = parseAny(ctx, result, child, current); err != nil {
-						return nil, err
+					if result, _, err = parseAny(ctx, result, child, current); err != nil {
+						return nil, style{}, err
 					}
 				}
 			}
 
-			return result, nil
+			return result, current, nil
+		}
+	case []any:
+		{
+			// A list is the same as its first component having the rest of them as its child components, so they
+			// all inherit the style of the first one.
+			var (
+				current style = parent
+				err     error
+			)
+
+			for i, child := range value {
+				if i == 0 {
+					result, current, err = parseAny(ctx, result, child, parent)
+				} else {
+					result, _, err = parseAny(ctx, result, child, current)
+				}
+
+				if err != nil {
+					return nil, style{}, err
+				}
+			}
+
+			return result, current, nil
 		}
 	case string:
 		{
 			// It is possible that a child value of an "extra" property on a chat component may be a string and
 			// not another chat component, so the parents' style must be inherited on this string as well.
 			// See: https://github.com/mcstatus-io/mcutil/issues/6
-			return parseString(ctx, result, value, parent)
+			result, err := parseString(ctx, result, value, parent)
+
+			return result, parent, err
+		}
+	case bool, float64:
+		{
+			// Any other primitive value is displayed in the same way as it is written in JSON
+			text, err := json.Marshal(value)
+
+			if err != nil {
+				return nil, style{}, err
+			}
+
+			result, err := parseString(ctx, result, string(text), parent)
+
+			return result, parent, err
+		}
+	case nil:
+		{
+			// The description of a status is optional
+			return result, parent, nil
 		}
 	default:
-		return nil, fmt.Errorf("format: unexpected input type: %+v", input)
+		return nil, style{}, fmt.Errorf("format: unexpected input type: %+v", input)
 	}
 }
 

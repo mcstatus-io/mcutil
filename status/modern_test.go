@@ -98,6 +98,28 @@ func TestModernIPv6(t *testing.T) {
 	}
 }
 
+func TestModernDescription(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+		motd   string
+	}{
+		{"missing", `{"version":{"name":"1.21.4","protocol":769},"players":{"max":20,"online":3}}`, ""},
+		{"null", `{"version":{"name":"1.21.4","protocol":769},"description":null}`, ""},
+		{"list", `{"version":{"name":"1.21.4","protocol":769},"description":[{"text":"A ","color":"red"},"server"]}`, "A server"},
+	}
+
+	for _, test := range tests {
+		resp, err := status.Modern(context.Background(), "127.0.0.1", serveJava(t, test.status, true))
+
+		if err != nil {
+			t.Errorf("%s: %v", test.name, err)
+		} else if resp.MOTD.Clean != test.motd {
+			t.Errorf("%s: unexpected MOTD (expected=%q, received=%q)", test.name, test.motd, resp.MOTD.Clean)
+		}
+	}
+}
+
 func TestModernSlowReverseDNS(t *testing.T) {
 	// An address that is not in the hosts file, so its hostname has to come from the DNS server
 	ln, err := net.Listen("tcp", "127.0.0.2:0")

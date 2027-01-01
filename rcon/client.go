@@ -34,6 +34,7 @@ var (
 // Client is a client for interacting with RCON and contains multiple methods.
 type Client struct {
 	conn        net.Conn
+	timeout     time.Duration
 	Messages    chan string
 	runTrigger  chan bool
 	authSuccess bool
@@ -52,6 +53,7 @@ func Dial(hostname string, port uint16, options ...options.RCON) (*Client, error
 
 	return &Client{
 		conn:        conn,
+		timeout:     opts.Timeout,
 		Messages:    make(chan string),
 		runTrigger:  make(chan bool),
 		authSuccess: false,
@@ -70,6 +72,10 @@ func (r *Client) Login(password string) error {
 	}
 
 	requestID := r.nextRequestID()
+
+	if err := r.conn.SetDeadline(time.Now().Add(r.timeout)); err != nil {
+		return err
+	}
 
 	// Login request packet
 	// https://wiki.vg/RCON#3:_Login
@@ -95,6 +101,11 @@ func (r *Client) Login(password string) error {
 
 	if response.Type != packetTypeLoginResponse {
 		return fmt.Errorf("rcon: received unexpected packet type (expected=0x%02X, received=0x%02X)", packetTypeLoginResponse, response.Type)
+	}
+
+	// There is no limit on how long the connection can be used for after this
+	if err := r.conn.SetDeadline(time.Time{}); err != nil {
+		return err
 	}
 
 	r.authSuccess = true

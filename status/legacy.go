@@ -214,19 +214,21 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 			return nil, fmt.Errorf("status: not enough information received (expected=3, received=%d)", len(split))
 		}
 
-		motd, err := formatting.Parse(split[0])
+		// The MOTD might contain formatting codes, so the players are always the last two values instead of the second
+		// and third
+		motd, err := formatting.Parse(strings.Join(split[:len(split)-2], "\u00A7"))
 
 		if err != nil {
 			return nil, err
 		}
 
-		onlinePlayers, err := strconv.ParseInt(split[1], 10, 32)
+		onlinePlayers, err := strconv.ParseInt(split[len(split)-2], 10, 32)
 
 		if err != nil {
 			return nil, err
 		}
 
-		maxPlayers, err := strconv.ParseInt(split[2], 10, 32)
+		maxPlayers, err := strconv.ParseInt(split[len(split)-1], 10, 32)
 
 		if err != nil {
 			return nil, err

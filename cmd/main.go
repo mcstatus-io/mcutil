@@ -71,6 +71,8 @@ func init() {
 		default:
 			{
 				fmt.Printf("unknown --type value: %s\n", opts.Type)
+
+				os.Exit(1)
 			}
 		}
 	} else {
@@ -138,21 +140,28 @@ func main() {
 	case "nethernet":
 		{
 			result, err = status.NetherNet(ctx, host, port, options.StatusNetherNet{
-				Timeout:           time.Duration(opts.Timeout) * time.Second,
-				ReceiveLimitBytes: 1 << 20,
+				Timeout: time.Duration(opts.Timeout) * time.Second,
 			})
 
 			break
 		}
 	case "qbasic":
 		{
-			result, err = query.Basic(ctx, host, port)
+			result, err = query.Basic(ctx, host, port, options.Query{
+				EnableSRV: !opts.DisableSRV,
+				Timeout:   time.Duration(opts.Timeout) * time.Second,
+				Debug:     opts.Debug,
+			})
 
 			break
 		}
 	case "qfull":
 		{
-			result, err = query.Full(ctx, host, port)
+			result, err = query.Full(ctx, host, port, options.Query{
+				EnableSRV: !opts.DisableSRV,
+				Timeout:   time.Duration(opts.Timeout) * time.Second,
+				Debug:     opts.Debug,
+			})
 
 			break
 		}
@@ -160,7 +169,7 @@ func main() {
 		{
 			fmt.Printf("unknown --type value: %s\n", opts.Type)
 
-			return
+			os.Exit(1)
 		}
 	}
 

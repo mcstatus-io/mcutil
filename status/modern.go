@@ -2,9 +2,11 @@ package status
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/proto"
 	"github.com/mcstatus-io/mcutil/v4/response"
@@ -35,8 +38,8 @@ type rawJavaStatus struct {
 		Protocol int64  `json:"protocol"`
 	} `json:"version"`
 	Players struct {
-		Max    *int64 `json:"max"`
-		Online *int64 `json:"online"`
+		Max    json.RawMessage `json:"max"`
+		Online json.RawMessage `json:"online"`
 		Sample []struct {
 			ID   any    `json:"id"`
 			Name string `json:"name"`
@@ -51,18 +54,7 @@ type rawJavaStatus struct {
 		} `json:"modList"`
 		Type string `json:"type"`
 	} `json:"modinfo"`
-	ForgeData struct {
-		Channels []struct {
-			Required bool   `json:"required"`
-			Res      string `json:"res"`
-			Version  string `json:"version"`
-		} `json:"channels"`
-		FMLNetworkVersion int `json:"fmlNetworkVersion"`
-		Mods              []struct {
-			ID      string `json:"modId"`
-			Version string `json:"modmarker"`
-		} `json:"mods"`
-	} `json:"forgeData"`
+	ForgeData rawForgeData `json:"forgeData"`
 }
 
 // Modern retrieves the status of any 1.7+ Minecraft server.
@@ -132,8 +124,7 @@ func getStatusModern(ctx context.Context, hostname string, port uint16, options 
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: opts.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
+	conn, err := dialer.New(opts.Dialer, opts.Timeout).DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
 
 	if err != nil {
 		return nil, err
@@ -152,16 +143,22 @@ func getStatusModern(ctx context.Context, hostname string, port uint16, options 
 
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
+	// This happens before the deadline is set, as a slow DNS server would otherwise use up the time that the server
+	// has to respond.
+	handshakeHostname := lookupHandshakeHostname(ctx, connectionHostname, opts.Timeout/4)
+
+	deadline := time.Now().Add(opts.Timeout)
+
+	if err = conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
 
-	if err = writeJavaStatusHandshakePacket(ctx, conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
+	if err = writeJavaStatusHandshakePacket(conn, int32(opts.ProtocolVersion), handshakeHostname, connectionPort); err != nil {
 		return nil, err
 	}
 
 	if opts.Debug {
-		log.Printf("[S <- C] Wrote handshake packet (proto=%d, host=%s, port=%d, next_state=0)\n", opts.ProtocolVersion, connectionHostname, connectionPort)
+		log.Printf("[S <- C] Wrote handshake packet (proto=%d, host=%s, port=%d, next_state=0)\n", opts.ProtocolVersion, handshakeHostname, connectionPort)
 	}
 
 	if err = writeJavaStatusStatusRequestPacket(conn); err != nil {
@@ -185,30 +182,44 @@ func getStatusModern(ctx context.Context, hostname string, port uint16, options 
 	}
 
 	if opts.Ping {
-		payload := rand.Int63()
-
-		if err = writeJavaStatusPingPacket(conn, payload); err != nil {
+		// The status is valid even if the server never responds to the ping, so this has to leave some time to return it
+		if err = conn.SetDeadline(time.Now().Add(time.Until(deadline) / 2)); err != nil {
 			return nil, err
 		}
 
-		if opts.Debug {
-			log.Printf("[S <- C] Wrote ping packet (payload=%d)\n", payload)
+		if pingLatency, err := pingJavaStatus(conn, r, opts); err == nil {
+			latency = pingLatency
+		} else if opts.Debug {
+			log.Printf("Could not ping the server: %v\n", err)
 		}
-
-		receiveStart = time.Now()
-
-		if err = readJavaStatusPongPacket(r, payload); err != nil {
-			return nil, err
-		}
-
-		if opts.Debug {
-			log.Printf("[S -> C] Read ping packet (payload=%d)\n", payload)
-		}
-
-		latency = time.Since(receiveStart)
 	}
 
 	return formatJavaStatusResponse(ctx, rawResponse, srvRecord, latency)
+}
+
+// pingJavaStatus returns the time that the server takes to respond to a ping.
+func pingJavaStatus(w io.Writer, r io.Reader, opts options.StatusModern) (time.Duration, error) {
+	payload := rand.Int63()
+
+	if err := writeJavaStatusPingPacket(w, payload); err != nil {
+		return 0, err
+	}
+
+	if opts.Debug {
+		log.Printf("[S <- C] Wrote ping packet (payload=%d)\n", payload)
+	}
+
+	receiveStart := time.Now()
+
+	if err := readJavaStatusPongPacket(r, payload); err != nil {
+		return 0, err
+	}
+
+	if opts.Debug {
+		log.Printf("[S -> C] Read ping packet (payload=%d)\n", payload)
+	}
+
+	return time.Since(receiveStart), nil
 }
 
 func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {
@@ -216,11 +227,15 @@ func parseJavaStatusOptions(opts ...options.StatusModern) options.StatusModern {
 		return defaultJavaStatusOptions
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultJavaStatusOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultJavaStatusOptions.ReceiveLimitBytes)
+
+	return result
 }
 
 // https://wiki.vg/Server_List_Ping#Handshake
-func writeJavaStatusHandshakePacket(ctx context.Context, w io.Writer, protocolVersion int32, hostname string, port uint16) error {
+func writeJavaStatusHandshakePacket(w io.Writer, protocolVersion int32, hostname string, port uint16) error {
 	buf := &bytes.Buffer{}
 
 	// Packet ID - varint
@@ -234,20 +249,8 @@ func writeJavaStatusHandshakePacket(ctx context.Context, w io.Writer, protocolVe
 	}
 
 	// Host - string
-	// If the hostname provided is an IPv4 or IPv6 address, a reverse DNS lookup shall be
-	// attempted.
-	{
-		if net.ParseIP(hostname) != nil {
-			results, err := net.DefaultResolver.LookupAddr(ctx, hostname)
-
-			if err == nil && len(results) > 0 {
-				hostname = results[0]
-			}
-		}
-
-		if err := proto.WriteString(hostname, buf); err != nil {
-			return err
-		}
+	if err := proto.WriteString(hostname, buf); err != nil {
+		return err
 	}
 
 	// Port - uint16
@@ -305,7 +308,20 @@ func readJavaStatusStatusResponsePacket(r io.Reader, result any) error {
 			return err
 		}
 
-		if err = json.Unmarshal(data, result); err != nil {
+		// This is valid JSON, but would leave the result without a value
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return errors.New("status: expected a JSON object, received null")
+		}
+
+		err = json.Unmarshal(data, result)
+
+		// A field with the wrong type is skipped, and everything else is still parsed. The server is online either
+		// way, so a malformed field should not be the reason for the status to fail.
+		if typeError, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && len(typeError.Field) > 0 {
+			return nil
+		}
+
+		if err != nil {
 			return err
 		}
 	}
@@ -385,14 +401,8 @@ func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus,
 				return nil, err
 			}
 
-			uuid, ok := parsePlayerID(player.ID)
-
-			if !ok {
-				return nil, fmt.Errorf("status: invalid player UUID: %+v", player.ID)
-			}
-
 			samplePlayers = append(samplePlayers, response.SamplePlayer{
-				ID:   uuid,
+				ID:   parsePlayerID(player.ID),
 				Name: *name,
 			})
 		}
@@ -410,8 +420,8 @@ func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus,
 			Protocol: serverResponse.Version.Protocol,
 		},
 		Players: response.Players{
-			Online: serverResponse.Players.Online,
-			Max:    serverResponse.Players.Max,
+			Online: parsePlayerCount(serverResponse.Players.Online),
+			Max:    parsePlayerCount(serverResponse.Players.Max),
 			Sample: samplePlayers,
 		},
 		MOTD:      *motd,
@@ -437,20 +447,8 @@ func formatJavaStatusResponse(ctx context.Context, serverResponse rawJavaStatus,
 		}
 	}
 
-	if serverResponse.ForgeData.Mods != nil {
-		mods := make([]response.Mod, 0)
-
-		for _, mod := range serverResponse.ForgeData.Mods {
-			mods = append(mods, response.Mod{
-				ID:      mod.ID,
-				Version: mod.Version,
-			})
-		}
-
-		result.Mods = &response.ModInfo{
-			Type: "FML2",
-			List: mods,
-		}
+	if mods := formatForgeMods(serverResponse.ForgeData); mods != nil {
+		result.Mods = mods
 	}
 
 	return result, nil

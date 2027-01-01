@@ -1,8 +1,8 @@
 package status
 
 import (
-	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
+	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 )
@@ -35,7 +36,7 @@ func Bedrock(ctx context.Context, hostname string, port uint16, options ...optio
 	go func() {
 		defer recoverToError(e)
 
-		result, err := getStatusBedrock(hostname, port, options...)
+		result, err := getStatusBedrock(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -54,27 +55,167 @@ func Bedrock(ctx context.Context, hostname string, port uint16, options ...optio
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func getStatusBedrock(hostname string, port uint16, options ...options.StatusBedrock) (*response.StatusBedrock, error) {
+// unconnectedPong is the response to an unconnected ping.
+type unconnectedPong struct {
+	ServerGUID int64
+	ServerID   string
+	Latency    time.Duration
+}
+
+func getStatusBedrock(ctx context.Context, hostname string, port uint16, options ...options.StatusBedrock) (*response.StatusBedrock, error) {
 	opts := parseBedrockStatusOptions(options...)
 
-	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
+	server := udp.Server{
+		Hostname: hostname,
+		Port:     port,
+		Timeout:  opts.Timeout,
+		Dialer:   opts.Dialer,
+	}
+
+	pong, err := udp.Exchange(ctx, server, func(conn net.Conn) (*unconnectedPong, error) {
+		return pingBedrock(conn, opts)
+	})
 
 	if err != nil {
 		return nil, err
 	}
 
-	defer conn.Close()
-
-	r := bufio.NewReader(io.LimitReader(conn, opts.ReceiveLimitBytes))
-
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
-		return nil, err
+	response := response.StatusBedrock{
+		ServerGUID:      pong.ServerGUID,
+		Edition:         nil,
+		MOTD:            nil,
+		ProtocolVersion: nil,
+		Version:         nil,
+		OnlinePlayers:   nil,
+		MaxPlayers:      nil,
+		ServerID:        nil,
+		Gamemode:        nil,
+		GamemodeID:      nil,
+		PortIPv4:        nil,
+		PortIPv6:        nil,
+		Latency:         pong.Latency,
 	}
 
+	var motd string
+
+	// Malformed values are left out, as the server is still online if it sends any
+	for k, value := range splitServerID(pong.ServerID) {
+		if len(strings.Trim(value, " ")) < 1 {
+			continue
+		}
+
+		switch k {
+		case 0:
+			{
+				response.Edition = new(value)
+
+				break
+			}
+		case 1:
+			{
+				motd = value
+
+				break
+			}
+		case 2:
+			{
+				if protocolVersion, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.ProtocolVersion = &protocolVersion
+				}
+
+				break
+			}
+		case 3:
+			{
+				response.Version = new(value)
+
+				break
+			}
+		case 4:
+			{
+				if onlinePlayers, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.OnlinePlayers = &onlinePlayers
+				}
+
+				break
+			}
+		case 5:
+			{
+				if maxPlayers, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.MaxPlayers = &maxPlayers
+				}
+
+				break
+			}
+		case 6:
+			{
+				response.ServerID = new(value)
+
+				break
+			}
+		case 7:
+			{
+				motd += "\n" + value
+
+				break
+			}
+		case 8:
+			{
+				response.Gamemode = new(value)
+
+				break
+			}
+		case 9:
+			{
+				if gamemodeID, err := strconv.ParseInt(value, 10, 64); err == nil {
+					response.GamemodeID = &gamemodeID
+				}
+
+				break
+			}
+		case 10:
+			{
+				if portIPv4, err := strconv.ParseUint(value, 10, 16); err == nil {
+					response.PortIPv4 = new(uint16(portIPv4))
+				}
+
+				break
+			}
+		case 11:
+			{
+				if portIPv6, err := strconv.ParseUint(value, 10, 16); err == nil {
+					response.PortIPv6 = new(uint16(portIPv6))
+				}
+
+				break
+			}
+		}
+	}
+
+	if len(motd) > 0 {
+		parsedMOTD, err := formatting.ParseBedrock(motd)
+
+		if err != nil {
+			return nil, err
+		}
+
+		response.MOTD = parsedMOTD
+	}
+
+	return &response, nil
+}
+
+// pingBedrock sends an unconnected ping and returns the response of the server.
+func pingBedrock(conn net.Conn, opts options.StatusBedrock) (*unconnectedPong, error) {
 	// Unconnected ping packet
 	// https://wiki.vg/Raknet_Protocol#Unconnected_Ping
 	{
@@ -105,12 +246,17 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		}
 	}
 
-	var (
-		serverGUID   int64
-		serverID     string
-		receiveStart time.Time = time.Now()
-		latency      time.Duration
-	)
+	receiveStart := time.Now()
+
+	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
+	result := &unconnectedPong{
+		Latency: time.Since(receiveStart),
+	}
 
 	// Unconnected pong packet
 	// https://wiki.vg/Raknet_Protocol#Unconnected_Pong
@@ -128,8 +274,6 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		}
 
-		latency = time.Since(receiveStart)
-
 		// Time - int64
 		{
 			var time int64
@@ -141,7 +285,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 
 		// Server GUID - int64
 		{
-			if err := binary.Read(r, binary.BigEndian, &serverGUID); err != nil {
+			if err := binary.Read(r, binary.BigEndian, &result.ServerGUID); err != nil {
 				return nil, err
 			}
 		}
@@ -150,7 +294,7 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		{
 			data := make([]byte, 16)
 
-			if _, err := r.Read(data); err != nil {
+			if _, err := io.ReadFull(r, data); err != nil {
 				return nil, err
 			}
 		}
@@ -163,165 +307,56 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 				return nil, err
 			}
 
-			data := make([]byte, length)
+			// Some servers declare a longer length than what they send
+			data, err := io.ReadAll(io.LimitReader(r, int64(length)))
 
-			if _, err = r.Read(data); err != nil {
+			if err != nil {
 				return nil, err
 			}
 
-			serverID = string(data)
+			result.ServerID = string(data)
 		}
 	}
 
-	response := response.StatusBedrock{
-		ServerGUID:      serverGUID,
-		Edition:         nil,
-		MOTD:            nil,
-		ProtocolVersion: nil,
-		Version:         nil,
-		OnlinePlayers:   nil,
-		MaxPlayers:      nil,
-		ServerID:        nil,
-		Gamemode:        nil,
-		GamemodeID:      nil,
-		PortIPv4:        nil,
-		PortIPv6:        nil,
-		Latency:         latency,
-	}
+	return result, nil
+}
 
-	splitID := strings.Split(serverID, ";")
+// splitServerID splits the server ID into its values, which are separated by semicolons. A semicolon that is a part of
+// a value is escaped with a backslash.
+func splitServerID(serverID string) []string {
+	var (
+		result []string
+		value  strings.Builder
+	)
 
-	var motd string
-
-	for k, value := range splitID {
-		if len(strings.Trim(value, " ")) < 1 {
-			continue
-		}
-
-		switch k {
-		case 0:
+	for i := 0; i < len(serverID); i++ {
+		switch {
+		case strings.HasPrefix(serverID[i:], `\;`):
 			{
-				response.Edition = new(value)
+				value.WriteByte(';')
+
+				i++
 
 				break
 			}
-		case 1:
+		case serverID[i] == ';':
 			{
-				motd = value
+				result = append(result, value.String())
+
+				value.Reset()
 
 				break
 			}
-		case 2:
+		default:
 			{
-				protocolVersion, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
-				}
-
-				response.ProtocolVersion = &protocolVersion
-
-				break
-			}
-		case 3:
-			{
-				response.Version = new(value)
-
-				break
-			}
-		case 4:
-			{
-				onlinePlayers, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
-				}
-
-				response.OnlinePlayers = &onlinePlayers
-
-				break
-			}
-		case 5:
-			{
-				maxPlayers, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
-				}
-
-				response.MaxPlayers = &maxPlayers
-
-				break
-			}
-		case 6:
-			{
-				response.ServerID = new(value)
-
-				break
-			}
-		case 7:
-			{
-				motd += "\n" + value
-
-				break
-			}
-		case 8:
-			{
-				response.Gamemode = new(value)
-
-				break
-			}
-		case 9:
-			{
-				gamemodeID, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
-				}
-
-				response.GamemodeID = &gamemodeID
-
-				break
-			}
-		case 10:
-			{
-				portIPv4, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
-				}
-
-				portIPv4Value := uint16(portIPv4)
-				response.PortIPv4 = &portIPv4Value
-
-				break
-			}
-		case 11:
-			{
-				portIPv6, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
-				}
-
-				response.PortIPv6 = new(uint16(portIPv6))
+				value.WriteByte(serverID[i])
 
 				break
 			}
 		}
 	}
 
-	if len(motd) > 0 {
-		parsedMOTD, err := formatting.Parse(motd)
-
-		if err != nil {
-			return nil, err
-		}
-
-		response.MOTD = parsedMOTD
-	}
-
-	return &response, nil
+	return append(result, value.String())
 }
 
 func parseBedrockStatusOptions(opts ...options.StatusBedrock) options.StatusBedrock {
@@ -332,5 +367,9 @@ func parseBedrockStatusOptions(opts ...options.StatusBedrock) options.StatusBedr
 		return options
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultBedrockStatusOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultBedrockStatusOptions.ReceiveLimitBytes)
+
+	return result
 }

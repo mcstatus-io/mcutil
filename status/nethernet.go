@@ -1,6 +1,7 @@
 package status
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 )
@@ -23,12 +25,6 @@ var (
 	defaultNetherNetStatusOptions = options.StatusNetherNet{
 		Timeout:           time.Second * 5,
 		ReceiveLimitBytes: 1 << 20, // 1 Megabyte
-	}
-	netherNetStatusClient = &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true, ForceAttemptHTTP2: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
 	}
 )
 
@@ -51,6 +47,16 @@ func NetherNet(ctx context.Context, hostname string, port uint16, options ...opt
 
 	address := net.JoinHostPort(hostname, strconv.Itoa(int(port)))
 	schemes := [...]string{"https", "http"}
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext:       dialer.New(opts.Dialer, opts.Timeout).DialContext,
+			DisableKeepAlives: true,
+			ForceAttemptHTTP2: true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	r := make(chan *response.StatusNetherNet, len(schemes))
 	e := make(chan error, len(schemes))
 
@@ -58,7 +64,7 @@ func NetherNet(ctx context.Context, hostname string, port uint16, options ...opt
 		go func() {
 			defer recoverToError(e)
 
-			result, err := getStatusNetherNet(ctx, address, scheme, opts.ReceiveLimitBytes)
+			result, err := getStatusNetherNet(ctx, client, address, scheme, opts.ReceiveLimitBytes)
 
 			if err != nil {
 				e <- fmt.Errorf("statusnethernet: %s probe: %w", scheme, err)
@@ -93,11 +99,15 @@ func parseNetherNetStatusOptions(opts ...options.StatusNetherNet) options.Status
 		return defaultNetherNetStatusOptions
 	}
 
-	return opts[0]
+	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultNetherNetStatusOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultNetherNetStatusOptions.ReceiveLimitBytes)
+
+	return result
 }
 
 // https://mojang.github.io/bedrock-protocol-docs/guides/nether-net-onboarding-guide/#capability-check-and-server-info
-func getStatusNetherNet(ctx context.Context, address, scheme string, receiveLimitBytes int64) (*response.StatusNetherNet, error) {
+func getStatusNetherNet(ctx context.Context, client *http.Client, address, scheme string, receiveLimitBytes int64) (*response.StatusNetherNet, error) {
 	endpoint := url.URL{
 		Scheme: scheme,
 		Host:   address,
@@ -113,7 +123,7 @@ func getStatusNetherNet(ctx context.Context, address, scheme string, receiveLimi
 	req.Header.Set("Accept", "application/json")
 
 	receiveStart := time.Now()
-	resp, err := netherNetStatusClient.Do(req)
+	resp, err := client.Do(req)
 
 	if err != nil {
 		return nil, err
@@ -176,7 +186,7 @@ func formatNetherNetStatusResponse(rawResponse *rawNetherNetStatus, latency time
 	}
 
 	if motd != "" {
-		parsedMOTD, err := formatting.Parse(motd)
+		parsedMOTD, err := formatting.ParseBedrock(motd)
 
 		if err != nil {
 			return nil, err

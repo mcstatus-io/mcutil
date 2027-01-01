@@ -1,6 +1,16 @@
 package colors
 
-// Color is a Minecraft color code type.
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// rgbFlag is set on every RGB color. It is larger than any character, so it can never be a part of a color code.
+const rgbFlag Color = 1 << 24
+
+// Color is a Minecraft color code type. It is either the character of a color code, or an RGB color.
 type Color rune
 
 var (
@@ -38,9 +48,36 @@ var (
 	White Color = 'f'
 	// MinecoinGold is Minecraft color code §g (#ddd605).
 	MinecoinGold Color = 'g'
+	// MaterialQuartz is Bedrock Edition color code §h (#d9ccb8).
+	MaterialQuartz Color = 'h'
+	// MaterialIron is Bedrock Edition color code §i (#a9b4b7).
+	MaterialIron Color = 'i'
+	// MaterialNetherite is Bedrock Edition color code §j (#8f727d).
+	MaterialNetherite Color = 'j'
+	// MaterialRedstone is Bedrock Edition color code §m (#ee222c).
+	MaterialRedstone Color = 'm'
+	// MaterialCopper is Bedrock Edition color code §n (#c87363).
+	MaterialCopper Color = 'n'
+	// MaterialGold is Bedrock Edition color code §p (#ffbf1e).
+	MaterialGold Color = 'p'
+	// MaterialEmerald is Bedrock Edition color code §q (#13a045).
+	MaterialEmerald Color = 'q'
+	// MaterialDiamond is Bedrock Edition color code §s (#5fecff).
+	MaterialDiamond Color = 's'
+	// MaterialLapis is Bedrock Edition color code §t (#577bff).
+	MaterialLapis Color = 't'
+	// MaterialAmethyst is Bedrock Edition color code §u (#b66cdd).
+	MaterialAmethyst Color = 'u'
+	// MaterialResin is Bedrock Edition color code §v (#ff6a00).
+	MaterialResin Color = 'v'
+	// PartyBlue is Bedrock Edition color code §w (#8bb3ff).
+	PartyBlue Color = 'w'
 	// Unknown is an unknown parsed color.
 	Unknown Color = '-'
 )
+
+// javaColors are the colors that have a code in Java Edition.
+var javaColors = []Color{Black, DarkBlue, DarkGreen, DarkAqua, DarkRed, DarkPurple, Gold, Gray, DarkGray, Blue, Green, Aqua, Red, LightPurple, Yellow, White}
 
 // Parse attempts to return a Color type based on a color code string, color name string, or a Color type itself.
 func Parse(value any) (Color, bool) {
@@ -80,17 +117,83 @@ func Parse(value any) (Color, bool) {
 	case 'g', "g", "minecoin_gold", MinecoinGold:
 		return MinecoinGold, true
 	default:
+		// Any RGB color, which chat components support since Minecraft 1.16
+		if text, ok := value.(string); ok && strings.HasPrefix(text, "#") {
+			if rgb, err := strconv.ParseUint(text[1:], 16, 24); err == nil {
+				return rgbFlag | Color(rgb), true
+			}
+		}
+
 		return Unknown, false
 	}
 }
 
-// ToRaw returns the encoded Minecraft formatting of the color (§ + code).
+// ParseBedrock attempts to return a Color type in the same way as Parse(), but includes the colors that only exist in
+// Bedrock Edition.
+func ParseBedrock(value any) (Color, bool) {
+	switch value {
+	case 'h', "h", "material_quartz", MaterialQuartz:
+		return MaterialQuartz, true
+	case 'i', "i", "material_iron", MaterialIron:
+		return MaterialIron, true
+	case 'j', "j", "material_netherite", MaterialNetherite:
+		return MaterialNetherite, true
+	case 'm', "m", "material_redstone", MaterialRedstone:
+		return MaterialRedstone, true
+	case 'n', "n", "material_copper", MaterialCopper:
+		return MaterialCopper, true
+	case 'p', "p", "material_gold", MaterialGold:
+		return MaterialGold, true
+	case 'q', "q", "material_emerald", MaterialEmerald:
+		return MaterialEmerald, true
+	case 's', "s", "material_diamond", MaterialDiamond:
+		return MaterialDiamond, true
+	case 't', "t", "material_lapis", MaterialLapis:
+		return MaterialLapis, true
+	case 'u', "u", "material_amethyst", MaterialAmethyst:
+		return MaterialAmethyst, true
+	case 'v', "v", "material_resin", MaterialResin:
+		return MaterialResin, true
+	case 'w', "w", "party_blue", PartyBlue:
+		return PartyBlue, true
+	default:
+		return Parse(value)
+	}
+}
+
+// ToRaw returns the encoded Minecraft formatting of the color (§ + code). There are no codes for RGB colors, so this
+// uses the one that looks the most like it instead.
 func (c Color) ToRaw() string {
+	if c&rgbFlag != 0 {
+		c = slices.MinFunc(javaColors, func(a, b Color) int {
+			return c.distance(a) - c.distance(b)
+		})
+	}
+
 	return "\u00A7" + string(c)
+}
+
+// distance returns how different the color is from another one.
+func (c Color) distance(other Color) int {
+	r1, g1, b1 := c.rgb()
+	r2, g2, b2 := other.rgb()
+
+	return (r1-r2)*(r1-r2) + (g1-g2)*(g1-g2) + (b1-b2)*(b1-b2)
+}
+
+// rgb returns the red, green and blue values of the color.
+func (c Color) rgb() (int, int, int) {
+	value, _ := strconv.ParseInt(c.ToHex()[1:], 16, 32)
+
+	return int(value >> 16), int(value >> 8 & 0xFF), int(value & 0xFF)
 }
 
 // ToHex returns the hex string of the color prefixed with a # symbol.
 func (c Color) ToHex() string {
+	if c&rgbFlag != 0 {
+		return fmt.Sprintf("#%06x", int32(c&^rgbFlag))
+	}
+
 	switch c {
 	case Black:
 		return "#000000"
@@ -126,6 +229,30 @@ func (c Color) ToHex() string {
 		return "#ffffff"
 	case MinecoinGold:
 		return "#ddd605"
+	case MaterialQuartz:
+		return "#d9ccb8"
+	case MaterialIron:
+		return "#a9b4b7"
+	case MaterialNetherite:
+		return "#8f727d"
+	case MaterialRedstone:
+		return "#ee222c"
+	case MaterialCopper:
+		return "#c87363"
+	case MaterialGold:
+		return "#ffbf1e"
+	case MaterialEmerald:
+		return "#13a045"
+	case MaterialDiamond:
+		return "#5fecff"
+	case MaterialLapis:
+		return "#577bff"
+	case MaterialAmethyst:
+		return "#b66cdd"
+	case MaterialResin:
+		return "#ff6a00"
+	case PartyBlue:
+		return "#8bb3ff"
 	default:
 		return "#ffffff"
 	}

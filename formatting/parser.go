@@ -2,8 +2,12 @@ package formatting
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting/colors"
 	"github.com/mcstatus-io/mcutil/v4/formatting/decorators"
@@ -16,6 +20,10 @@ type Result struct {
 	Clean string `json:"clean"`
 	HTML  string `json:"html"`
 }
+
+// decoratorProperties are the names of the properties for each decorator. They are in a fixed order, as the order of a
+// map is random and would make the result different each time.
+var decoratorProperties = slices.Sorted(maps.Keys(decorators.PropertyMap))
 
 // style is the formatting of a chat component, which its child components inherit.
 type style struct {
@@ -31,27 +39,45 @@ func Parse(input any) (*Result, error) {
 // ParseContext parses the formatting of any string or Chat object, and returns the error of the context
 // if it is done before all of the input is read.
 func ParseContext(ctx context.Context, input any) (*Result, error) {
-	tree, err := parseAny(ctx, make([]Item, 0), input, style{Decorators: make([]decorators.Decorator, 0)})
+	tree, _, err := parseAny(ctx, make([]Item, 0), input, style{Decorators: make([]decorators.Decorator, 0)})
 
 	if err != nil {
 		return nil, err
 	}
 
+	return newResult(tree, false), nil
+}
+
+// ParseBedrock parses the formatting of any string from Bedrock Edition. It has more colors than Java Edition, which also
+// do not reset any other formatting.
+func ParseBedrock(text string) (*Result, error) {
+	tree, err := parseString(context.Background(), make([]Item, 0), text, style{Decorators: make([]decorators.Decorator, 0)}, true)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return newResult(tree, true), nil
+}
+
+// newResult returns the result with the items in every format.
+func newResult(tree []Item, isBedrock bool) *Result {
 	tree = cleanupTree(tree)
 
 	return &Result{
 		Tree:  tree,
-		Raw:   toRaw(tree),
+		Raw:   toRaw(tree, isBedrock),
 		Clean: toClean(tree),
 		HTML:  toHTML(tree),
-	}, nil
+	}
 }
 
-// parseAny appends the items of a string or chat component to the result. Every component appends to the
-// same list, as copying the items of each child into its parent is quadratic when they are deeply nested.
-func parseAny(ctx context.Context, result []Item, input any, parent style) ([]Item, error) {
+// parseAny appends the items of a string or chat component to the result, and returns its style as well. Every
+// component appends to the same list, as copying the items of each child into its parent is quadratic when they are
+// deeply nested.
+func parseAny(ctx context.Context, result []Item, input any, parent style) ([]Item, style, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, style{}, err
 	}
 
 	switch value := input.(type) {
@@ -64,9 +90,10 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 
 			// Only add a new item if there is text in this component, since it is useless
 			// to push a new item that has no displayable text.
-			if text, ok := value["text"].(string); ok {
-				if result, err = parseString(ctx, result, text, current); err != nil {
-					return nil, err
+			switch value["text"].(type) {
+			case string, bool, float64:
+				if result, _, err = parseAny(ctx, result, value["text"], current); err != nil {
+					return nil, style{}, err
 				}
 			}
 
@@ -74,45 +101,98 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 			// them so they can inherit it.
 			if extra, ok := value["extra"].([]any); ok {
 				for _, child := range extra {
-					if result, err = parseAny(ctx, result, child, current); err != nil {
-						return nil, err
+					if result, _, err = parseAny(ctx, result, child, current); err != nil {
+						return nil, style{}, err
 					}
 				}
 			}
 
-			return result, nil
+			return result, current, nil
+		}
+	case []any:
+		{
+			// A list is the same as its first component having the rest of them as its child components, so they
+			// all inherit the style of the first one.
+			var (
+				current style = parent
+				err     error
+			)
+
+			for i, child := range value {
+				if i == 0 {
+					result, current, err = parseAny(ctx, result, child, parent)
+				} else {
+					result, _, err = parseAny(ctx, result, child, current)
+				}
+
+				if err != nil {
+					return nil, style{}, err
+				}
+			}
+
+			return result, current, nil
 		}
 	case string:
 		{
 			// It is possible that a child value of an "extra" property on a chat component may be a string and
 			// not another chat component, so the parents' style must be inherited on this string as well.
 			// See: https://github.com/mcstatus-io/mcutil/issues/6
-			return parseString(ctx, result, value, parent)
+			result, err := parseString(ctx, result, value, parent, false)
+
+			return result, parent, err
+		}
+	case bool, float64:
+		{
+			// Any other primitive value is displayed in the same way as it is written in JSON
+			text, err := json.Marshal(value)
+
+			if err != nil {
+				return nil, style{}, err
+			}
+
+			result, err := parseString(ctx, result, string(text), parent, false)
+
+			return result, parent, err
+		}
+	case nil:
+		{
+			// The description of a status is optional
+			return result, parent, nil
 		}
 	default:
-		return nil, fmt.Errorf("format: unexpected input type: %+v", input)
+		return nil, style{}, fmt.Errorf("format: unexpected input type: %+v", input)
 	}
 }
 
 // parseString appends the items of a string to the result. Items with an empty text are never added, as they
 // do not do anything to the result other than just wasting space.
-func parseString(ctx context.Context, result []Item, value string, inherited style) ([]Item, error) {
+func parseString(ctx context.Context, result []Item, value string, inherited style, isBedrock bool) ([]Item, error) {
 	if strings.Contains(value, "\u00A7") {
-		// This string uses the old text-based approach to formatting the resulting string. This
-		// system is incompatible with inheriting any chat component properties, and therefore
-		// has its own system of formatting. The text must be 'scanned' over instead. Using a
-		// color formatting code resets all formatting and uses the color code for the proceeding
-		// text, while using a decorator formatting code (bold, italics, etc.) will apply that
-		// property without resetting the proceeding text. Using '§r' will reset the text, as
+		// This string uses the old text-based approach to formatting the resulting string, so the
+		// text must be 'scanned' over instead. Using a color formatting code resets all formatting
+		// and uses the color code for the proceeding text, while using a decorator formatting code
+		// (bold, italics, etc.) will apply that property without resetting the proceeding text.
+		// Using '§r' will reset the text to the style of the chat component that it belongs to, as
 		// well as a new line ('\n').
 
 		var (
-			item Item = Item{
-				Decorators: make([]decorators.Decorator, 0),
+			base Item = Item{
+				Color: inherited.Color,
+				// Items must never append to the decorators of another one
+				Decorators: slices.Clip(inherited.Decorators),
 			}
+			item Item = base
 			text strings.Builder
 			r    *strings.Reader = strings.NewReader(value)
 		)
+
+		// Bedrock Edition uses the codes of some decorators for a color instead, as it does not have
+		// those decorators.
+		parseColor := colors.Parse
+
+		if isBedrock {
+			parseColor = colors.ParseBedrock
+		}
 
 		// Adds the current item to the list of items if there is any text on it.
 		pushItem := func() {
@@ -141,13 +221,11 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 
 			// If the character read is a new-line, push the current item onto the
 			// list of items, and set the current one to a new line item with no
-			// properties.
+			// properties of its own.
 			if char == '\n' {
 				pushItem()
 
-				item = Item{
-					Decorators: make([]decorators.Decorator, 0),
-				}
+				item = base
 
 				text.WriteRune(char)
 
@@ -180,48 +258,31 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 				return nil, err
 			}
 
-			switch code {
-			case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g':
+			// The game does not differentiate between lowercase and uppercase codes either
+			code = unicode.ToLower(code)
+
+			color, isColor := parseColor(code)
+			decorator, isDecorator := decorators.Parse(code)
+
+			switch {
+			case isColor:
 				{
-					// Parse the color code
-					color, ok := colors.Parse(code)
-
-					if !ok {
-						break
-					}
-
-					// If the current item has no text or decorators, there is no point
-					// in doing anything else except just setting the current item to
-					// the new color.
-					if text.Len() == 0 && len(item.Decorators) == 0 {
-						item.Color = &color
-
-						break
-					}
-
 					// Push the current item into the list of items if there is
 					// any text on it, before attempting to apply the color to
 					// the remaining text.
 					pushItem()
 
-					// Reset the current item to use the new color with no extra
-					// decorators.
-					item = Item{
-						Color:      &color,
-						Decorators: make([]decorators.Decorator, 0),
+					item.Color = &color
+
+					// A color also resets the decorators, except for in Bedrock Edition.
+					if !isBedrock {
+						item.Decorators = make([]decorators.Decorator, 0)
 					}
 
 					break
 				}
-			case 'k', 'l', 'm', 'n', 'o':
+			case isDecorator:
 				{
-					// Parse the formatting code
-					decorator, ok := decorators.Parse(code)
-
-					if !ok {
-						break
-					}
-
 					// Repeating a decorator has no effect, and would otherwise let the list
 					// of decorators on every item grow without a limit.
 					if contains(item.Decorators, decorator) {
@@ -249,20 +310,13 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 
 					break
 				}
-			case 'r':
+			case code == 'r':
 				{
-					// Do nothing if there is already no text, color, or decorators.
-					if text.Len() == 0 && len(item.Decorators) == 0 && item.Color == nil {
-						break
-					}
-
 					// Append the current item onto the list of items.
 					pushItem()
 
-					// Reset the current item to have no text, decorators, or color.
-					item = Item{
-						Decorators: make([]decorators.Decorator, 0),
-					}
+					// Reset the current item to have no color or decorators of its own.
+					item = base
 
 					break
 				}
@@ -296,8 +350,9 @@ func parseBool(value any) bool {
 		return v
 	case string:
 		return strings.ToLower(v) == "true"
-	case int, uint, int8, uint8, int16, uint16, int32, uint32, int64, uint64:
-		return v == 1
+	case int, uint, int8, uint8, int16, uint16, int32, uint32, int64, uint64, float32, float64, json.Number:
+		// Comparing the value itself would only be equal if it has the same type
+		return fmt.Sprint(v) == "1"
 	default:
 		return false
 	}
@@ -322,15 +377,16 @@ func inheritStyle(parent style, component map[string]any) style {
 	}
 
 	// Decorators
-	for k, v := range decorators.PropertyMap {
-		enabled := contains(parent.Decorators, v)
+	for _, property := range decoratorProperties {
+		decorator := decorators.PropertyMap[property]
+		enabled := contains(parent.Decorators, decorator)
 
-		if value, ok := component[k]; ok {
+		if value, ok := component[property]; ok {
 			enabled = parseBool(value)
 		}
 
 		if enabled {
-			result.Decorators = append(result.Decorators, v)
+			result.Decorators = append(result.Decorators, decorator)
 		}
 	}
 

@@ -3,6 +3,7 @@ package vote
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 	"github.com/mcstatus-io/mcutil/v4/options"
 )
 
@@ -29,8 +31,15 @@ var (
 	ErrPublicKeyRequired = errors.New("vote: server negotiated Votifier 1, but PublicKey option is empty")
 	// ErrInvalidPublicKey means the public key provided cannot be parsed.
 	ErrInvalidPublicKey = errors.New("vote: invalid public key value")
-	// ErrPublicKeyRequired means that the server is using Votifier 2 but the Token option is missing.
+	// ErrTokenRequired means that the server is using Votifier 2 but the Token option is missing.
 	ErrTokenRequired = errors.New("vote: server negotiated Votifier 2, but Token option is empty")
+)
+
+const (
+	// defaultTimeout is the timeout that is used if the Timeout option is not set.
+	defaultTimeout = time.Second * 5
+	// receiveLimitBytes is the most data that is read from a server, which is far more than any valid response needs.
+	receiveLimitBytes = 1 << 16 // 64 Kilobytes
 )
 
 type voteMessage struct {
@@ -54,26 +63,24 @@ type voteResponse struct {
 
 // SendVote sends a Votifier vote to the specified Minecraft server.
 func SendVote(ctx context.Context, host string, port uint16, opts options.Vote) error {
-	e := make(chan error, 1)
+	err := sendVote(ctx, host, port, opts)
 
-	go func() {
-		e <- sendVote(host, port, opts)
-	}()
-
-	select {
-	case <-ctx.Done():
-		if v := ctx.Err(); v != nil {
-			return v
-		}
-
-		return context.DeadlineExceeded
-	case v := <-e:
-		return v
+	// Sending the vote also fails when the context is done, but with a less useful error
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
+
+	return err
 }
 
-func sendVote(host string, port uint16, opts options.Vote) error {
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), opts.Timeout)
+func sendVote(ctx context.Context, host string, port uint16, opts options.Vote) error {
+	if len(opts.IPAddress) < 1 {
+		opts.IPAddress = "127.0.0.1"
+	}
+
+	opts.Timeout = cmp.Or(opts.Timeout, defaultTimeout)
+
+	conn, err := dialer.New(opts.Dialer, opts.Timeout).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 
 	if err != nil {
 		return err
@@ -81,7 +88,13 @@ func sendVote(host string, port uint16, opts options.Vote) error {
 
 	defer conn.Close()
 
-	r := bufio.NewReader(conn)
+	// Interrupt any read or write that is still in progress once the context is done, as the vote must not be sent
+	// anymore after that
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+
+	defer stop()
+
+	r := bufio.NewReader(io.LimitReader(conn, receiveLimitBytes))
 
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return err
@@ -121,25 +134,22 @@ func sendVote(host string, port uint16, opts options.Vote) error {
 	}
 
 	if majorVersion == "2" && len(opts.Token) > 0 {
-		if err := sendVotifier2Vote(r, conn, host, port, challenge, opts); err != nil {
-			return err
-		}
-	} else if len(opts.PublicKey) > 0 {
-		if err := sendVotifier1Vote(conn, opts); err != nil {
-			return err
-		}
-	} else {
-		return fmt.Errorf("vote: version mismatch (server is expecting a Votifier %s packet, but options are missing to allow sending of this vote packet or any prior backwards-compatible versions)", version)
+		return sendVotifier2Vote(r, conn, challenge, opts)
 	}
 
-	return nil
+	// Votifier 2 is usually backwards-compatible with Votifier 1
+	if len(opts.PublicKey) > 0 {
+		return sendVotifier1Vote(conn, opts)
+	}
+
+	if majorVersion == "2" {
+		return ErrTokenRequired
+	}
+
+	return ErrPublicKeyRequired
 }
 
 func sendVotifier1Vote(conn net.Conn, opts options.Vote) error {
-	if len(opts.IPAddress) < 1 {
-		opts.IPAddress = "127.0.0.1"
-	}
-
 	// Vote packet
 	// https://github.com/NuVotifier/NuVotifier/wiki/Technical-QA#protocol-v1-deprecated
 	{
@@ -183,7 +193,7 @@ func sendVotifier1Vote(conn net.Conn, opts options.Vote) error {
 	return nil
 }
 
-func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, host string, port uint16, challenge string, opts options.Vote) error {
+func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, challenge string, opts options.Vote) error {
 	// Vote packet
 	// https://github.com/NuVotifier/NuVotifier/wiki/Technical-QA#protocol-v2
 	{
@@ -192,7 +202,7 @@ func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, host string, port uint16,
 		payload := votePayload{
 			ServiceName: opts.ServiceName,
 			Username:    opts.Username,
-			Address:     net.JoinHostPort(host, strconv.Itoa(int(port))),
+			Address:     opts.IPAddress,
 			Timestamp:   opts.Timestamp.UnixMilli(),
 			Challenge:   challenge,
 			UUID:        opts.UUID,

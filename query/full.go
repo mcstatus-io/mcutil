@@ -1,8 +1,8 @@
 package query
 
 import (
-	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -10,9 +10,8 @@ import (
 	"log"
 	"math/rand"
 	"net"
-	"strconv"
-	"time"
 
+	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 	"github.com/mcstatus-io/mcutil/v4/util"
@@ -24,7 +23,7 @@ func Full(ctx context.Context, hostname string, port uint16, options ...options.
 	e := make(chan error, 1)
 
 	go func() {
-		result, err := performFullQuery(hostname, port, options...)
+		result, err := performFullQuery(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -43,16 +42,21 @@ func Full(ctx context.Context, hostname string, port uint16, options ...options.
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func performFullQuery(hostname string, port uint16, options ...options.Query) (*response.QueryFull, error) {
+func performFullQuery(ctx context.Context, hostname string, port uint16, options ...options.Query) (*response.QueryFull, error) {
 	opts := parseQueryOptions(options...)
 
 	var srvRecord *response.SRVRecord = nil
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(hostname) == nil {
-		record, err := util.LookupSRV(hostname)
+		record, err := util.LookupSRVContext(ctx, hostname)
 
 		if err == nil && record != nil {
 			hostname = record.Target
@@ -71,49 +75,36 @@ func performFullQuery(hostname string, port uint16, options ...options.Query) (*
 		}
 	}
 
-	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
-
-	if err != nil {
-		return nil, err
+	server := udp.Server{
+		Hostname: hostname,
+		Port:     port,
+		Timeout:  opts.Timeout,
+		Dialer:   opts.Dialer,
 	}
 
-	defer conn.Close()
+	return udp.Exchange(ctx, server, func(conn net.Conn) (*response.QueryFull, error) {
+		challengeToken, err := requestChallengeToken(conn, opts)
 
-	r := bufio.NewReader(io.LimitReader(conn, opts.ReceiveLimitBytes))
+		if err != nil {
+			return nil, err
+		}
 
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
-		return nil, err
-	}
+		// Full stat request packet
+		// https://wiki.vg/Query#Request_3
+		if err := writeFullStatRequest(conn, opts.SessionID, challengeToken); err != nil {
+			return nil, err
+		}
 
-	// Handshake request packet
-	// https://wiki.vg/Query#Request
-	if err = writeHandshakeRequest(conn, opts.SessionID); err != nil {
-		return nil, err
-	}
+		// Full stat response packet
+		// https://wiki.vg/Query#Response_3
+		r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
 
-	// Handshake response packet
-	// https://wiki.vg/Query#Response
-	challengeToken, err := readHandshakeResponse(r, opts.SessionID)
+		if err != nil {
+			return nil, err
+		}
 
-	if err != nil {
-		return nil, err
-	}
-
-	// Full stat request packet
-	// https://wiki.vg/Query#Request_3
-	if err = writeFullStatRequest(conn, opts.SessionID, challengeToken); err != nil {
-		return nil, err
-	}
-
-	// Full stat response packet
-	// https://wiki.vg/Query#Response_3
-	response, err := readFullStatResponse(r, opts.SessionID, srvRecord)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return response, err
+		return readFullStatResponse(r, opts.SessionID, srvRecord)
+	})
 }
 
 func writeFullStatRequest(w io.Writer, sessionID int32, challengeToken int32) error {
@@ -182,14 +173,14 @@ func readFullStatResponse(r io.Reader, sessionID int32, srvRecord *response.SRVR
 	{
 		data := make([]byte, 11)
 
-		if _, err := r.Read(data); err != nil {
+		if _, err := io.ReadFull(r, data); err != nil {
 			return nil, err
 		}
 	}
 
 	response := response.QueryFull{
-		Data:    make(map[string]string),
-		Players: make([]string, 0),
+		Data:      make(map[string]string),
+		Players:   make([]string, 0),
 		SRVRecord: srvRecord,
 	}
 
@@ -220,7 +211,7 @@ func readFullStatResponse(r io.Reader, sessionID int32, srvRecord *response.SRVR
 	{
 		data := make([]byte, 10)
 
-		if _, err := r.Read(data); err != nil {
+		if _, err := io.ReadFull(r, data); err != nil {
 			return nil, err
 		}
 	}
@@ -255,6 +246,8 @@ func parseQueryOptions(opts ...options.Query) options.Query {
 	}
 
 	result := opts[0]
+	result.Timeout = cmp.Or(result.Timeout, defaultQueryOptions.Timeout)
+	result.ReceiveLimitBytes = cmp.Or(result.ReceiveLimitBytes, defaultQueryOptions.ReceiveLimitBytes)
 	result.SessionID &= 0x0F0F0F0F
 
 	return result

@@ -3,11 +3,11 @@ package status
 import (
 	"context"
 	"io"
-	"math/rand"
 	"net"
 	"strconv"
 	"time"
 
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/util"
 )
@@ -54,7 +54,6 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 		connectionHostname                = hostname
 		connectionPort     uint16         = port
 		result             map[string]any = make(map[string]any)
-		payload            int64          = rand.Int63()
 	)
 
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(connectionHostname) == nil {
@@ -66,8 +65,7 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: opts.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
+	conn, err := dialer.New(opts.Dialer, opts.Timeout).DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
 
 	if err != nil {
 		return nil, err
@@ -82,11 +80,15 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 
 	r := io.LimitReader(conn, opts.ReceiveLimitBytes)
 
+	// This happens before the deadline is set, as a slow DNS server would otherwise use up the time that the server
+	// has to respond.
+	handshakeHostname := lookupHandshakeHostname(ctx, connectionHostname, opts.Timeout/4)
+
 	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
 		return nil, err
 	}
 
-	if err = writeJavaStatusHandshakePacket(ctx, conn, int32(opts.ProtocolVersion), connectionHostname, connectionPort); err != nil {
+	if err = writeJavaStatusHandshakePacket(conn, int32(opts.ProtocolVersion), handshakeHostname, connectionPort); err != nil {
 		return nil, err
 	}
 
@@ -95,14 +97,6 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 	}
 
 	if err = readJavaStatusStatusResponsePacket(r, &result); err != nil {
-		return nil, err
-	}
-
-	if err = writeJavaStatusPingPacket(conn, payload); err != nil {
-		return nil, err
-	}
-
-	if err = readJavaStatusPongPacket(r, payload); err != nil {
 		return nil, err
 	}
 

@@ -274,26 +274,17 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 			}
 		case 10:
 			{
-				portIPv4, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
+				if portIPv4, err := strconv.ParseUint(value, 10, 16); err == nil {
+					response.PortIPv4 = new(uint16(portIPv4))
 				}
-
-				portIPv4Value := uint16(portIPv4)
-				response.PortIPv4 = &portIPv4Value
 
 				break
 			}
 		case 11:
 			{
-				portIPv6, err := strconv.ParseInt(value, 10, 64)
-
-				if err != nil {
-					return nil, err
+				if portIPv6, err := strconv.ParseUint(value, 10, 16); err == nil {
+					response.PortIPv6 = new(uint16(portIPv6))
 				}
-
-				response.PortIPv6 = new(uint16(portIPv6))
 
 				break
 			}

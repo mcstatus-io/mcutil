@@ -56,6 +56,24 @@ func TestBedrockMalformedNumbers(t *testing.T) {
 	}
 }
 
+func TestBedrockInvalidPorts(t *testing.T) {
+	for _, value := range []string{"70000", "-1", "port"} {
+		port := serveBedrock(t, "MCPE;A server;766;1.21.51;3;20;1;World;Survival;1;"+value+";"+value+";")
+
+		resp, err := status.Bedrock(context.Background(), "127.0.0.1", port)
+
+		if err != nil {
+			t.Errorf("%s: %v", value, err)
+
+			continue
+		}
+
+		if resp.PortIPv4 != nil || resp.PortIPv6 != nil {
+			t.Errorf("%s: expected no ports, received %d and %d", value, *resp.PortIPv4, *resp.PortIPv6)
+		}
+	}
+}
+
 func TestBedrockEscapedSemicolon(t *testing.T) {
 	tests := map[string]string{
 		`Survival\; PvP\; Creative`: "Survival; PvP; Creative",

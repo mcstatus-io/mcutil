@@ -3,7 +3,6 @@ package status
 import (
 	"context"
 	"io"
-	"math/rand"
 	"net"
 	"strconv"
 	"time"
@@ -54,7 +53,6 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 		connectionHostname                = hostname
 		connectionPort     uint16         = port
 		result             map[string]any = make(map[string]any)
-		payload            int64          = rand.Int63()
 	)
 
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(connectionHostname) == nil {
@@ -99,14 +97,6 @@ func getStatusRaw(ctx context.Context, hostname string, port uint16, options ...
 	}
 
 	if err = readJavaStatusStatusResponsePacket(r, &result); err != nil {
-		return nil, err
-	}
-
-	if err = writeJavaStatusPingPacket(conn, payload); err != nil {
-		return nil, err
-	}
-
-	if err = readJavaStatusPongPacket(r, payload); err != nil {
 		return nil, err
 	}
 

@@ -28,6 +28,20 @@ func TestModernRawInvalidStatus(t *testing.T) {
 	}
 }
 
+func TestModernRawUnansweredPing(t *testing.T) {
+	port := serveJava(t, `{"version":{"name":"1.21.4","protocol":769},"description":"A server"}`, false)
+
+	resp, err := status.ModernRaw(context.Background(), "127.0.0.1", port)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp["description"] != "A server" {
+		t.Fatalf("unexpected status: %+v", resp)
+	}
+}
+
 func TestModernRaw(t *testing.T) {
 	resp, err := status.ModernRaw(context.Background(), "demo.mcstatus.io", util.DefaultJavaPort)
 

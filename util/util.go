@@ -53,16 +53,17 @@ func ParseAddress(host string) (string, *uint16, error) {
 
 	hostname, port, err := net.SplitHostPort(host)
 
+	// Connecting to an empty host would connect to the local machine instead
+	if len(host) < 1 || (err == nil && len(hostname) < 1) {
+		return "", nil, &net.AddrError{Err: "missing host in address", Addr: host}
+	}
+
 	if err != nil {
-		addrError, ok := err.(*net.AddrError)
-
-		if !ok {
-			return "", nil, err
-		}
-
-		if addrError.Err == "missing port in address" {
+		if addrError, ok := err.(*net.AddrError); ok && addrError.Err == "missing port in address" {
 			return host, nil, nil
 		}
+
+		return "", nil, err
 	}
 
 	parsedPort, err := strconv.ParseUint(port, 10, 16)

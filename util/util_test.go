@@ -24,6 +24,11 @@ func TestParseAddress(t *testing.T) {
 		{"[2001:db8::1]:25566", "2001:db8::1", 25566, true, true},
 		{"demo.mcstatus.io:99999", "", 0, false, false},
 		{"[2001:db8::1]:port", "", 0, false, false},
+		{"", "", 0, false, false},
+		{":25566", "", 0, false, false},
+		{"[]:25566", "", 0, false, false},
+		{"demo.mcstatus.io:", "", 0, false, false},
+		{"demo:mcstatus:io", "", 0, false, false},
 	}
 
 	for _, c := range cases {

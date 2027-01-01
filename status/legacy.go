@@ -14,6 +14,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 	"github.com/mcstatus-io/mcutil/v4/options"
 	"github.com/mcstatus-io/mcutil/v4/response"
 	"github.com/mcstatus-io/mcutil/v4/util"
@@ -92,8 +93,7 @@ func getStatusLegacy(ctx context.Context, hostname string, port uint16, options 
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: opts.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
+	conn, err := dialer.New(opts.Dialer, opts.Timeout).DialContext(ctx, "tcp", net.JoinHostPort(connectionHostname, strconv.Itoa(int(connectionPort))))
 
 	if err != nil {
 		return nil, err

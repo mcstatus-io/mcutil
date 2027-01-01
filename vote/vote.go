@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 	"github.com/mcstatus-io/mcutil/v4/options"
 )
 
@@ -79,8 +80,7 @@ func sendVote(ctx context.Context, host string, port uint16, opts options.Vote) 
 
 	opts.Timeout = cmp.Or(opts.Timeout, defaultTimeout)
 
-	dialer := &net.Dialer{Timeout: opts.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	conn, err := dialer.New(opts.Dialer, opts.Timeout).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 
 	if err != nil {
 		return err

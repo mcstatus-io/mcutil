@@ -75,7 +75,14 @@ func performFullQuery(ctx context.Context, hostname string, port uint16, options
 		}
 	}
 
-	return udp.Exchange(ctx, hostname, port, opts.Timeout, func(conn net.Conn) (*response.QueryFull, error) {
+	server := udp.Server{
+		Hostname: hostname,
+		Port:     port,
+		Timeout:  opts.Timeout,
+		Dialer:   opts.Dialer,
+	}
+
+	return udp.Exchange(ctx, server, func(conn net.Conn) (*response.QueryFull, error) {
 		challengeToken, err := requestChallengeToken(conn, opts)
 
 		if err != nil {

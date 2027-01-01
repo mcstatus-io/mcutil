@@ -74,7 +74,14 @@ type unconnectedPong struct {
 func getStatusBedrock(ctx context.Context, hostname string, port uint16, options ...options.StatusBedrock) (*response.StatusBedrock, error) {
 	opts := parseBedrockStatusOptions(options...)
 
-	pong, err := udp.Exchange(ctx, hostname, port, opts.Timeout, func(conn net.Conn) (*unconnectedPong, error) {
+	server := udp.Server{
+		Hostname: hostname,
+		Port:     port,
+		Timeout:  opts.Timeout,
+		Dialer:   opts.Dialer,
+	}
+
+	pong, err := udp.Exchange(ctx, server, func(conn net.Conn) (*unconnectedPong, error) {
 		return pingBedrock(conn, opts)
 	})
 

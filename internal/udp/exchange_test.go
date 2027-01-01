@@ -82,7 +82,7 @@ func TestExchangeAddresses(t *testing.T) {
 	for _, test := range tests {
 		start := time.Now()
 
-		value, err := exchangeAny(context.Background(), test.addresses, time.Second*2, request)
+		value, err := exchangeAny(context.Background(), &net.Dialer{}, test.addresses, time.Second*2, request)
 
 		if err != nil {
 			t.Errorf("%s: %v", test.name, err)
@@ -99,7 +99,7 @@ func TestExchangeAddresses(t *testing.T) {
 		}
 	}
 
-	if _, err := exchangeAny(context.Background(), []string{closed, closed}, time.Second*2, request); err == nil {
+	if _, err := exchangeAny(context.Background(), &net.Dialer{}, []string{closed, closed}, time.Second*2, request); err == nil {
 		t.Error("expected an error without any working address")
 	}
 }
@@ -109,7 +109,7 @@ func TestExchangeLostPackets(t *testing.T) {
 	for lost := range int32(maxAttempts) {
 		address, received := listen(t, lost)
 
-		value, err := exchangeAny(context.Background(), []string{address}, time.Millisecond*800, request)
+		value, err := exchangeAny(context.Background(), &net.Dialer{}, []string{address}, time.Millisecond*800, request)
 
 		if err != nil {
 			t.Errorf("%d lost packets: %v", lost, err)
@@ -122,7 +122,7 @@ func TestExchangeLostPackets(t *testing.T) {
 	silent, _ := listen(t, never)
 	lossy, _ := listen(t, 1)
 
-	if value, err := exchangeAny(context.Background(), []string{silent, lossy}, time.Millisecond*800, request); err != nil || value != lossy {
+	if value, err := exchangeAny(context.Background(), &net.Dialer{}, []string{silent, lossy}, time.Millisecond*800, request); err != nil || value != lossy {
 		t.Errorf("unexpected response (expected=%q, received=%q, err=%v)", lossy, value, err)
 	}
 }
@@ -132,7 +132,7 @@ func TestExchangeTimeout(t *testing.T) {
 
 	start := time.Now()
 
-	_, err := exchangeAny(context.Background(), []string{silent}, time.Millisecond*200, request)
+	_, err := exchangeAny(context.Background(), &net.Dialer{}, []string{silent}, time.Millisecond*200, request)
 
 	if netError, ok := errors.AsType[net.Error](err); !ok || !netError.Timeout() {
 		t.Errorf("expected a timeout, received %v", err)
@@ -152,7 +152,7 @@ func TestExchangeContextCancelled(t *testing.T) {
 
 	start := time.Now()
 
-	if _, err := exchangeAny(ctx, []string{silent, silent}, time.Second*5, request); !errors.Is(err, context.Canceled) {
+	if _, err := exchangeAny(ctx, &net.Dialer{}, []string{silent, silent}, time.Second*5, request); !errors.Is(err, context.Canceled) {
 		t.Errorf("unexpected error (expected=%v, received=%v)", context.Canceled, err)
 	}
 
@@ -164,7 +164,7 @@ func TestExchangeContextCancelled(t *testing.T) {
 func TestExchangePanic(t *testing.T) {
 	working, _ := listen(t, 0)
 
-	_, err := exchangeAny(context.Background(), []string{working}, time.Second, func(conn net.Conn) (string, error) {
+	_, err := exchangeAny(context.Background(), &net.Dialer{}, []string{working}, time.Second, func(conn net.Conn) (string, error) {
 		panic("malformed response")
 	})
 
@@ -182,18 +182,18 @@ func TestExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	value, err := Exchange(context.Background(), "127.0.0.1", uint16(address.Port), time.Second, request)
+	value, err := Exchange(context.Background(), Server{Hostname: "127.0.0.1", Port: uint16(address.Port), Timeout: time.Second}, request)
 
 	if err != nil || value != working {
 		t.Errorf("unexpected response (expected=%q, received=%q, err=%v)", working, value, err)
 	}
 
-	if _, err := Exchange(context.Background(), "", uint16(address.Port), time.Second, request); err == nil {
+	if _, err := Exchange(context.Background(), Server{Hostname: "", Port: uint16(address.Port), Timeout: time.Second}, request); err == nil {
 		t.Error("expected an error for an empty hostname")
 	}
 
 	// This must not do anything worse than time out
-	if _, err := Exchange(context.Background(), "127.0.0.1", uint16(address.Port), -1, request); err == nil {
+	if _, err := Exchange(context.Background(), Server{Hostname: "127.0.0.1", Port: uint16(address.Port), Timeout: -1}, request); err == nil {
 		t.Error("expected an error for a negative timeout")
 	}
 }

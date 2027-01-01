@@ -1,11 +1,14 @@
 package udp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
 	"strconv"
 	"time"
+
+	"github.com/mcstatus-io/mcutil/v4/internal/dialer"
 )
 
 // maxAttempts is the amount of times that a request is sent for as long as there is no response, which are spread evenly
@@ -18,36 +21,46 @@ type result[T any] struct {
 	err   error
 }
 
+// Server is the server that an exchange is made with.
+type Server struct {
+	Hostname string
+	Port     uint16
+	Timeout  time.Duration
+	Dialer   *net.Dialer
+}
+
 // Exchange calls the function with a connection to the server, which should send a request and return the response to
 // it. This is attempted multiple times, as any packet could be lost. Connecting over UDP also succeeds on an address that
 // the server cannot be reached on, so the attempts alternate between every address of the hostname.
-func Exchange[T any](ctx context.Context, hostname string, port uint16, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
-	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+func Exchange[T any](ctx context.Context, server Server, exchange func(conn net.Conn) (T, error)) (value T, err error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, server.Timeout)
 
 	defer cancel()
 
-	ips, err := net.DefaultResolver.LookupIPAddr(lookupCtx, hostname)
+	dialer := dialer.New(server.Dialer, server.Timeout)
+
+	ips, err := cmp.Or(dialer.Resolver, net.DefaultResolver).LookupIPAddr(lookupCtx, server.Hostname)
 
 	if err != nil {
 		return value, err
 	}
 
 	if len(ips) < 1 {
-		return value, fmt.Errorf("udp: %s has no addresses", hostname)
+		return value, fmt.Errorf("udp: %s has no addresses", server.Hostname)
 	}
 
 	addresses := make([]string, len(ips))
 
 	for i, ip := range ips {
-		addresses[i] = net.JoinHostPort(ip.String(), strconv.Itoa(int(port)))
+		addresses[i] = net.JoinHostPort(ip.String(), strconv.Itoa(int(server.Port)))
 	}
 
-	return exchangeAny(ctx, addresses, timeout, exchange)
+	return exchangeAny(ctx, dialer, addresses, server.Timeout, exchange)
 }
 
 // exchangeAny starts attempts on the addresses, and returns the first response to any of them. The next attempt starts if
 // there is no response for a while, but the previous ones keep waiting for theirs until the timeout.
-func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
+func exchangeAny[T any](ctx context.Context, dialer *net.Dialer, addresses []string, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
 	attemptCtx, cancel := context.WithCancel(ctx)
 
 	// Stop the attempts that are still waiting for a response
@@ -69,7 +82,7 @@ func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Du
 		started++
 
 		go func() {
-			value, err := attempt(attemptCtx, address, deadline, exchange)
+			value, err := attempt(attemptCtx, dialer, address, deadline, exchange)
 
 			results <- result[T]{value, err}
 		}()
@@ -106,7 +119,7 @@ func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Du
 }
 
 // attempt connects to the address and runs the exchange.
-func attempt[T any](ctx context.Context, address string, deadline time.Time, exchange func(conn net.Conn) (T, error)) (value T, err error) {
+func attempt[T any](ctx context.Context, dialer *net.Dialer, address string, deadline time.Time, exchange func(conn net.Conn) (T, error)) (value T, err error) {
 	// A panic in a goroutine cannot be recovered by the caller, so without this a malformed response would crash the
 	// process.
 	defer func() {
@@ -115,7 +128,6 @@ func attempt[T any](ctx context.Context, address string, deadline time.Time, exc
 		}
 	}()
 
-	dialer := &net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "udp", address)
 
 	if err != nil {

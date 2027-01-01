@@ -1,6 +1,7 @@
 package options
 
 import (
+	"net"
 	"time"
 )
 
@@ -13,6 +14,9 @@ type StatusModern struct {
 	ReceiveLimitBytes int64
 	Ping              bool
 	Debug             bool
+	// Dialer makes the connections to the server, such as to check the addresses that they are made to using its Control
+	// function. Its timeout is not used.
+	Dialer *net.Dialer
 }
 
 // StatusLegacy is the options used by the status.Legacy() function. Timeout and ReceiveLimitBytes use their default
@@ -23,6 +27,9 @@ type StatusLegacy struct {
 	Timeout           time.Duration
 	ProtocolVersion   int
 	ReceiveLimitBytes int64
+	// Dialer makes the connections to the server, such as to check the addresses that they are made to using its Control
+	// function. Its timeout is not used.
+	Dialer *net.Dialer
 }
 
 // StatusBedrock is the options used by the status.Bedrock() function. Timeout and ReceiveLimitBytes use their default
@@ -31,6 +38,9 @@ type StatusBedrock struct {
 	Timeout           time.Duration
 	ClientGUID        int64
 	ReceiveLimitBytes int64
+	// Dialer makes the connections to the server, such as to check the addresses that they are made to using its Control
+	// function. Its timeout is not used.
+	Dialer *net.Dialer
 }
 
 // StatusNetherNet is the options used by the status.NetherNet() function. Timeout and ReceiveLimitBytes use their
@@ -38,4 +48,7 @@ type StatusBedrock struct {
 type StatusNetherNet struct {
 	Timeout           time.Duration
 	ReceiveLimitBytes int64
+	// Dialer makes the connections to the server, such as to check the addresses that they are made to using its Control
+	// function. Its timeout is not used.
+	Dialer *net.Dialer
 }

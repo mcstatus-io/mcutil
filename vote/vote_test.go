@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 
@@ -162,6 +163,23 @@ func TestVoteMissingOptions(t *testing.T) {
 		if err := vote.SendVote(context.Background(), "127.0.0.1", port, test.opts); !errors.Is(err, test.expected) {
 			t.Errorf("unexpected error (expected=%v, received=%v)", test.expected, err)
 		}
+	}
+}
+
+func TestVoteDialer(t *testing.T) {
+	errBlocked := errors.New("blocked address")
+
+	err := vote.SendVote(context.Background(), "127.0.0.1", 1234, options.Vote{
+		Token: "abc123",
+		Dialer: &net.Dialer{
+			Control: func(network, address string, _ syscall.RawConn) error {
+				return errBlocked
+			},
+		},
+	})
+
+	if !errors.Is(err, errBlocked) {
+		t.Errorf("unexpected error (expected=%v, received=%v)", errBlocked, err)
 	}
 }
 

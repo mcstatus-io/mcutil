@@ -1,0 +1,136 @@
+package udp
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"time"
+)
+
+// maxAttempts is the amount of attempts that the timeout is divided by.
+const maxAttempts = 4
+
+// result is the outcome of a single attempt.
+type result[T any] struct {
+	value T
+	err   error
+}
+
+// Exchange calls the function with a connection to the server, which should send a request and return the response to
+// it. Connecting over UDP always succeeds, so this is attempted on every address of the hostname until there is a
+// response on one of them.
+func Exchange[T any](ctx context.Context, hostname string, port uint16, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+
+	defer cancel()
+
+	ips, err := net.DefaultResolver.LookupIPAddr(lookupCtx, hostname)
+
+	if err != nil {
+		return value, err
+	}
+
+	if len(ips) < 1 {
+		return value, fmt.Errorf("udp: %s has no addresses", hostname)
+	}
+
+	addresses := make([]string, len(ips))
+
+	for i, ip := range ips {
+		addresses[i] = net.JoinHostPort(ip.String(), strconv.Itoa(int(port)))
+	}
+
+	return exchangeAny(ctx, addresses, timeout, exchange)
+}
+
+// exchangeAny starts an attempt on each address, and returns the first response to any of them. The next attempt starts
+// if there is no response for a while, but the previous ones keep waiting for theirs until the timeout.
+func exchangeAny[T any](ctx context.Context, addresses []string, timeout time.Duration, exchange func(conn net.Conn) (T, error)) (value T, err error) {
+	attemptCtx, cancel := context.WithCancel(ctx)
+
+	// Stop the attempts that are still waiting for a response
+	defer cancel()
+
+	var (
+		deadline = time.Now().Add(timeout)
+		ticker   = time.NewTicker(max(timeout/maxAttempts, time.Millisecond))
+		results  = make(chan result[T], len(addresses))
+		started  = 0
+		finished = 0
+	)
+
+	defer ticker.Stop()
+
+	start := func() {
+		address := addresses[started]
+
+		started++
+
+		go func() {
+			value, err := attempt(attemptCtx, address, deadline, exchange)
+
+			results <- result[T]{value, err}
+		}()
+	}
+
+	start()
+
+	for finished < started {
+		select {
+		case <-ticker.C:
+			if started < len(addresses) {
+				start()
+			}
+		case result := <-results:
+			if result.err == nil {
+				return result.value, nil
+			}
+
+			finished++
+			err = result.err
+
+			// There is no reason to wait any longer before moving on from an address that does not work
+			if started < len(addresses) {
+				start()
+			}
+		}
+	}
+
+	if ctx.Err() != nil {
+		return value, ctx.Err()
+	}
+
+	return value, err
+}
+
+// attempt connects to the address and runs the exchange.
+func attempt[T any](ctx context.Context, address string, deadline time.Time, exchange func(conn net.Conn) (T, error)) (value T, err error) {
+	// A panic in a goroutine cannot be recovered by the caller, so without this a malformed response would crash the
+	// process.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("udp: recovered from panic: %v", r)
+		}
+	}()
+
+	dialer := &net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "udp", address)
+
+	if err != nil {
+		return value, err
+	}
+
+	defer conn.Close()
+
+	// Interrupt any read or write that is still in progress once the context is done
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+
+	defer stop()
+
+	if err := conn.SetDeadline(deadline); err != nil {
+		return value, err
+	}
+
+	return exchange(conn)
+}

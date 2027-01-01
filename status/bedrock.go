@@ -36,7 +36,7 @@ func Bedrock(ctx context.Context, hostname string, port uint16, options ...optio
 	go func() {
 		defer recoverToError(e)
 
-		result, err := getStatusBedrock(hostname, port, options...)
+		result, err := getStatusBedrock(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -55,132 +55,35 @@ func Bedrock(ctx context.Context, hostname string, port uint16, options ...optio
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func getStatusBedrock(hostname string, port uint16, options ...options.StatusBedrock) (*response.StatusBedrock, error) {
+// unconnectedPong is the response to an unconnected ping.
+type unconnectedPong struct {
+	ServerGUID int64
+	ServerID   string
+	Latency    time.Duration
+}
+
+func getStatusBedrock(ctx context.Context, hostname string, port uint16, options ...options.StatusBedrock) (*response.StatusBedrock, error) {
 	opts := parseBedrockStatusOptions(options...)
 
-	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
+	pong, err := udp.Exchange(ctx, hostname, port, opts.Timeout, func(conn net.Conn) (*unconnectedPong, error) {
+		return pingBedrock(conn, opts)
+	})
 
 	if err != nil {
 		return nil, err
-	}
-
-	defer conn.Close()
-
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
-		return nil, err
-	}
-
-	// Unconnected ping packet
-	// https://wiki.vg/Raknet_Protocol#Unconnected_Ping
-	{
-		buf := &bytes.Buffer{}
-
-		// Packet ID - byte
-		if err := buf.WriteByte(0x01); err != nil {
-			return nil, err
-		}
-
-		// Time - int64
-		if err := binary.Write(buf, binary.BigEndian, time.Now().UnixMilli()); err != nil {
-			return nil, err
-		}
-
-		// Magic - bytes
-		if _, err := buf.Write(bedrockMagic); err != nil {
-			return nil, err
-		}
-
-		// Client GUID - int64
-		if err := binary.Write(buf, binary.BigEndian, opts.ClientGUID); err != nil {
-			return nil, err
-		}
-
-		if _, err := io.Copy(conn, buf); err != nil {
-			return nil, err
-		}
-	}
-
-	var (
-		serverGUID   int64
-		serverID     string
-		receiveStart time.Time = time.Now()
-		latency      time.Duration
-	)
-
-	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
-
-	if err != nil {
-		return nil, err
-	}
-
-	latency = time.Since(receiveStart)
-
-	// Unconnected pong packet
-	// https://wiki.vg/Raknet_Protocol#Unconnected_Pong
-	{
-		// Type - byte
-		{
-			var packetType byte
-
-			if err := binary.Read(r, binary.BigEndian, &packetType); err != nil {
-				return nil, err
-			}
-
-			if packetType != 0x1C {
-				return nil, fmt.Errorf("statusbedrock: received unexpected packet type (expected=0x1C, received=0x%02X)", packetType)
-			}
-		}
-
-		// Time - int64
-		{
-			var time int64
-
-			if err := binary.Read(r, binary.BigEndian, &time); err != nil {
-				return nil, err
-			}
-		}
-
-		// Server GUID - int64
-		{
-			if err := binary.Read(r, binary.BigEndian, &serverGUID); err != nil {
-				return nil, err
-			}
-		}
-
-		// Magic - bytes
-		{
-			data := make([]byte, 16)
-
-			if _, err := io.ReadFull(r, data); err != nil {
-				return nil, err
-			}
-		}
-
-		// Server ID - string
-		{
-			var length uint16
-
-			if err := binary.Read(r, binary.BigEndian, &length); err != nil {
-				return nil, err
-			}
-
-			// Some servers declare a longer length than what they send
-			data, err := io.ReadAll(io.LimitReader(r, int64(length)))
-
-			if err != nil {
-				return nil, err
-			}
-
-			serverID = string(data)
-		}
 	}
 
 	response := response.StatusBedrock{
-		ServerGUID:      serverGUID,
+		ServerGUID:      pong.ServerGUID,
 		Edition:         nil,
 		MOTD:            nil,
 		ProtocolVersion: nil,
@@ -192,13 +95,13 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 		GamemodeID:      nil,
 		PortIPv4:        nil,
 		PortIPv6:        nil,
-		Latency:         latency,
+		Latency:         pong.Latency,
 	}
 
 	var motd string
 
 	// Malformed values are left out, as the server is still online if it sends any
-	for k, value := range splitServerID(serverID) {
+	for k, value := range splitServerID(pong.ServerID) {
 		if len(strings.Trim(value, " ")) < 1 {
 			continue
 		}
@@ -302,6 +205,113 @@ func getStatusBedrock(hostname string, port uint16, options ...options.StatusBed
 	}
 
 	return &response, nil
+}
+
+// pingBedrock sends an unconnected ping and returns the response of the server.
+func pingBedrock(conn net.Conn, opts options.StatusBedrock) (*unconnectedPong, error) {
+	// Unconnected ping packet
+	// https://wiki.vg/Raknet_Protocol#Unconnected_Ping
+	{
+		buf := &bytes.Buffer{}
+
+		// Packet ID - byte
+		if err := buf.WriteByte(0x01); err != nil {
+			return nil, err
+		}
+
+		// Time - int64
+		if err := binary.Write(buf, binary.BigEndian, time.Now().UnixMilli()); err != nil {
+			return nil, err
+		}
+
+		// Magic - bytes
+		if _, err := buf.Write(bedrockMagic); err != nil {
+			return nil, err
+		}
+
+		// Client GUID - int64
+		if err := binary.Write(buf, binary.BigEndian, opts.ClientGUID); err != nil {
+			return nil, err
+		}
+
+		if _, err := io.Copy(conn, buf); err != nil {
+			return nil, err
+		}
+	}
+
+	receiveStart := time.Now()
+
+	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return nil, err
+	}
+
+	result := &unconnectedPong{
+		Latency: time.Since(receiveStart),
+	}
+
+	// Unconnected pong packet
+	// https://wiki.vg/Raknet_Protocol#Unconnected_Pong
+	{
+		// Type - byte
+		{
+			var packetType byte
+
+			if err := binary.Read(r, binary.BigEndian, &packetType); err != nil {
+				return nil, err
+			}
+
+			if packetType != 0x1C {
+				return nil, fmt.Errorf("statusbedrock: received unexpected packet type (expected=0x1C, received=0x%02X)", packetType)
+			}
+		}
+
+		// Time - int64
+		{
+			var time int64
+
+			if err := binary.Read(r, binary.BigEndian, &time); err != nil {
+				return nil, err
+			}
+		}
+
+		// Server GUID - int64
+		{
+			if err := binary.Read(r, binary.BigEndian, &result.ServerGUID); err != nil {
+				return nil, err
+			}
+		}
+
+		// Magic - bytes
+		{
+			data := make([]byte, 16)
+
+			if _, err := io.ReadFull(r, data); err != nil {
+				return nil, err
+			}
+		}
+
+		// Server ID - string
+		{
+			var length uint16
+
+			if err := binary.Read(r, binary.BigEndian, &length); err != nil {
+				return nil, err
+			}
+
+			// Some servers declare a longer length than what they send
+			data, err := io.ReadAll(io.LimitReader(r, int64(length)))
+
+			if err != nil {
+				return nil, err
+			}
+
+			result.ServerID = string(data)
+		}
+	}
+
+	return result, nil
 }
 
 // splitServerID splits the server ID into its values, which are separated by semicolons. A semicolon that is a part of

@@ -10,8 +10,6 @@ import (
 	"log"
 	"math/rand"
 	"net"
-	"strconv"
-	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
@@ -25,7 +23,7 @@ func Full(ctx context.Context, hostname string, port uint16, options ...options.
 	e := make(chan error, 1)
 
 	go func() {
-		result, err := performFullQuery(hostname, port, options...)
+		result, err := performFullQuery(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -44,16 +42,21 @@ func Full(ctx context.Context, hostname string, port uint16, options ...options.
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func performFullQuery(hostname string, port uint16, options ...options.Query) (*response.QueryFull, error) {
+func performFullQuery(ctx context.Context, hostname string, port uint16, options ...options.Query) (*response.QueryFull, error) {
 	opts := parseQueryOptions(options...)
 
 	var srvRecord *response.SRVRecord = nil
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(hostname) == nil {
-		record, err := util.LookupSRV(hostname)
+		record, err := util.LookupSRVContext(ctx, hostname)
 
 		if err == nil && record != nil {
 			hostname = record.Target
@@ -72,59 +75,29 @@ func performFullQuery(hostname string, port uint16, options ...options.Query) (*
 		}
 	}
 
-	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
+	return udp.Exchange(ctx, hostname, port, opts.Timeout, func(conn net.Conn) (*response.QueryFull, error) {
+		challengeToken, err := requestChallengeToken(conn, opts)
 
-	if err != nil {
-		return nil, err
-	}
+		if err != nil {
+			return nil, err
+		}
 
-	defer conn.Close()
+		// Full stat request packet
+		// https://wiki.vg/Query#Request_3
+		if err := writeFullStatRequest(conn, opts.SessionID, challengeToken); err != nil {
+			return nil, err
+		}
 
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
-		return nil, err
-	}
+		// Full stat response packet
+		// https://wiki.vg/Query#Response_3
+		r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
 
-	// Handshake request packet
-	// https://wiki.vg/Query#Request
-	if err = writeHandshakeRequest(conn, opts.SessionID); err != nil {
-		return nil, err
-	}
+		if err != nil {
+			return nil, err
+		}
 
-	// Handshake response packet
-	// https://wiki.vg/Query#Response
-	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
-
-	if err != nil {
-		return nil, err
-	}
-
-	challengeToken, err := readHandshakeResponse(r, opts.SessionID)
-
-	if err != nil {
-		return nil, err
-	}
-
-	// Full stat request packet
-	// https://wiki.vg/Query#Request_3
-	if err = writeFullStatRequest(conn, opts.SessionID, challengeToken); err != nil {
-		return nil, err
-	}
-
-	// Full stat response packet
-	// https://wiki.vg/Query#Response_3
-	r, err = udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
-
-	if err != nil {
-		return nil, err
-	}
-
-	response, err := readFullStatResponse(r, opts.SessionID, srvRecord)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return response, err
+		return readFullStatResponse(r, opts.SessionID, srvRecord)
+	})
 }
 
 func writeFullStatRequest(w io.Writer, sessionID int32, challengeToken int32) error {

@@ -5,9 +5,11 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"time"
 
+	"github.com/mcstatus-io/mcutil/v4/internal/udp"
 	"github.com/mcstatus-io/mcutil/v4/options"
 )
 
@@ -50,6 +52,25 @@ func readNTString(r io.Reader) (string, error) {
 	}
 
 	return convertISO8859ToUTF8(data), nil
+}
+
+// requestChallengeToken performs the handshake, which returns the token that the server requires in any other request.
+func requestChallengeToken(conn net.Conn, opts options.Query) (int32, error) {
+	// Handshake request packet
+	// https://wiki.vg/Query#Request
+	if err := writeHandshakeRequest(conn, opts.SessionID); err != nil {
+		return 0, err
+	}
+
+	// Handshake response packet
+	// https://wiki.vg/Query#Response
+	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
+
+	if err != nil {
+		return 0, err
+	}
+
+	return readHandshakeResponse(r, opts.SessionID)
 }
 
 func writeHandshakeRequest(w io.Writer, sessionID int32) error {

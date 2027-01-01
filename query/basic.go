@@ -9,7 +9,6 @@ import (
 	"log"
 	"net"
 	"strconv"
-	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/formatting"
 	"github.com/mcstatus-io/mcutil/v4/internal/udp"
@@ -24,7 +23,7 @@ func Basic(ctx context.Context, hostname string, port uint16, options ...options
 	e := make(chan error, 1)
 
 	go func() {
-		result, err := performBasicQuery(hostname, port, options...)
+		result, err := performBasicQuery(ctx, hostname, port, options...)
 
 		if err != nil {
 			e <- err
@@ -43,16 +42,21 @@ func Basic(ctx context.Context, hostname string, port uint16, options ...options
 	case v := <-r:
 		return v, nil
 	case v := <-e:
+		// The worker also fails when the context is done, but with a less useful error
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		return nil, v
 	}
 }
 
-func performBasicQuery(hostname string, port uint16, options ...options.Query) (*response.QueryBasic, error) {
+func performBasicQuery(ctx context.Context, hostname string, port uint16, options ...options.Query) (*response.QueryBasic, error) {
 	opts := parseQueryOptions(options...)
 
 	var srvRecord *response.SRVRecord = nil
 	if opts.EnableSRV && port == util.DefaultJavaPort && net.ParseIP(hostname) == nil {
-		record, err := util.LookupSRV(hostname)
+		record, err := util.LookupSRVContext(ctx, hostname)
 
 		if err == nil && record != nil {
 			hostname = record.Target
@@ -71,59 +75,29 @@ func performBasicQuery(hostname string, port uint16, options ...options.Query) (
 		}
 	}
 
-	conn, err := net.DialTimeout("udp", net.JoinHostPort(hostname, strconv.Itoa(int(port))), opts.Timeout)
+	return udp.Exchange(ctx, hostname, port, opts.Timeout, func(conn net.Conn) (*response.QueryBasic, error) {
+		challengeToken, err := requestChallengeToken(conn, opts)
 
-	if err != nil {
-		return nil, err
-	}
+		if err != nil {
+			return nil, err
+		}
 
-	defer conn.Close()
+		// Basic stat request packet
+		// https://wiki.vg/Query#Request_2
+		if err := writeBasicStatRequest(conn, opts.SessionID, challengeToken); err != nil {
+			return nil, err
+		}
 
-	if err = conn.SetDeadline(time.Now().Add(opts.Timeout)); err != nil {
-		return nil, err
-	}
+		// Basic stat response packet
+		// https://wiki.vg/Query#Response_2
+		r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
 
-	// Handshake request packet
-	// https://wiki.vg/Query#Request
-	if err = writeHandshakeRequest(conn, opts.SessionID); err != nil {
-		return nil, err
-	}
+		if err != nil {
+			return nil, err
+		}
 
-	// Handshake response packet
-	// https://wiki.vg/Query#Response
-	r, err := udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
-
-	if err != nil {
-		return nil, err
-	}
-
-	challengeToken, err := readHandshakeResponse(r, opts.SessionID)
-
-	if err != nil {
-		return nil, err
-	}
-
-	// Basic stat request packet
-	// https://wiki.vg/Query#Request_2
-	if err = writeBasicStatRequest(conn, opts.SessionID, challengeToken); err != nil {
-		return nil, err
-	}
-
-	// Basic stat response packet
-	// https://wiki.vg/Query#Response_2
-	r, err = udp.ReadDatagram(conn, opts.ReceiveLimitBytes)
-
-	if err != nil {
-		return nil, err
-	}
-
-	response, err := readBasicStatResponse(r, opts.SessionID, srvRecord)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return response, err
+		return readBasicStatResponse(r, opts.SessionID, srvRecord)
+	})
 }
 
 func writeBasicStatRequest(w io.Writer, sessionID int32, challengeToken int32) error {

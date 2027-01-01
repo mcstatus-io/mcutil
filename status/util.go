@@ -3,6 +3,7 @@ package status
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,23 +82,20 @@ func parsePlayerID(value any) string {
 				return ""
 			}
 
-			var a, b uint64
+			// The UUID as 32-bit signed integers, from the most to the least significant one
+			data := make([]byte, 0, 16)
 
-			for i, val := range v {
+			for _, val := range v {
 				parsed, ok := val.(float64)
 
-				if !ok {
+				if !ok || parsed != float64(int32(parsed)) {
 					return ""
 				}
 
-				if i < 2 {
-					a |= uint64(parsed) << ((i % 2) * 8)
-				} else {
-					b |= uint64(parsed) << ((i % 2) * 8)
-				}
+				data = binary.BigEndian.AppendUint32(data, uint32(int32(parsed)))
 			}
 
-			return fmt.Sprintf("%016x%016x", a, b)
+			return fmt.Sprintf("%x-%x-%x-%x-%x", data[:4], data[4:6], data[6:8], data[8:10], data[10:])
 		}
 	default:
 		return ""

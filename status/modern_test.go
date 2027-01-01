@@ -182,6 +182,32 @@ func TestModernMalformedFields(t *testing.T) {
 	}
 }
 
+func TestModernPlayerID(t *testing.T) {
+	tests := map[string]string{
+		`"85e5f06e-ff89-4c11-8050-329e8fdc29de"`:         "85e5f06e-ff89-4c11-8050-329e8fdc29de",
+		`[-2048528274,-7779311,-2142227810,-1881396770]`: "85e5f06e-ff89-4c11-8050-329e8fdc29de",
+		`[0,1,2,3]`:            "00000000-0000-0001-0000-000200000003",
+		`[1,2,3]`:              "",
+		`[1,2,3,"4"]`:          "",
+		`[1,2,3,4.5]`:          "",
+		`[1,2,3,2147483648]`:   "",
+		`{"most":1,"least":2}`: "",
+		`null`:                 "",
+	}
+
+	for id, expected := range tests {
+		port := serveJava(t, `{"version":{"name":"1.21.4","protocol":769},"players":{"max":20,"online":1,"sample":[{"id":`+id+`,"name":"PassTheMayo"}]}}`, true)
+
+		resp, err := status.Modern(context.Background(), "127.0.0.1", port)
+
+		if err != nil {
+			t.Errorf("%s: %v", id, err)
+		} else if received := resp.Players.Sample[0].ID; received != expected {
+			t.Errorf("%s: unexpected ID (expected=%q, received=%q)", id, expected, received)
+		}
+	}
+}
+
 func TestModernInvalidStatus(t *testing.T) {
 	for _, value := range []string{"null", "[]", "\"status\"", "5", "{", `{"version":}`} {
 		if _, err := status.Modern(context.Background(), "127.0.0.1", serveJava(t, value, true)); err == nil {

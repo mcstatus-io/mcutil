@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
@@ -21,6 +23,8 @@ var (
 	ErrInvalidPassword = errors.New("rcon: incorrect password")
 	// ErrNotAuthenticated means the client attempted to execute a command before a login was successful.
 	ErrNotAuthenticated = errors.New("rcon: not authenticated with the server")
+	// ErrConnectionClosed means the connection to the server ended before it responded to a command.
+	ErrConnectionClosed = errors.New("rcon: connection closed before receiving a response")
 	// ErrInvalidPacketLength means the server sent a packet length that is too small or too large.
 	ErrInvalidPacketLength = errors.New("rcon: invalid packet length")
 )
@@ -33,12 +37,15 @@ var (
 
 // Client is a client for interacting with RCON and contains multiple methods.
 type Client struct {
+	// Messages receives the responses to commands, and is closed once the connection ends.
+	Messages chan string
+
 	conn        net.Conn
 	timeout     time.Duration
-	Messages    chan string
-	runTrigger  chan bool
-	authSuccess bool
-	requestID   int32
+	closed      chan struct{}
+	mutex       sync.Mutex
+	authSuccess atomic.Bool
+	requestID   atomic.Int32
 }
 
 // Dial connects to the server using the address provided and returns a new client.
@@ -52,22 +59,20 @@ func Dial(hostname string, port uint16, options ...options.RCON) (*Client, error
 	}
 
 	return &Client{
-		conn:        conn,
-		timeout:     opts.Timeout,
-		Messages:    make(chan string),
-		runTrigger:  make(chan bool),
-		authSuccess: false,
-		requestID:   0,
+		Messages: make(chan string),
+		conn:     conn,
+		timeout:  opts.Timeout,
+		closed:   make(chan struct{}),
 	}, nil
 }
 
 // Login communicates authentication with the server using the plaintext password.
 func (r *Client) Login(password string) error {
-	if r.conn == nil {
+	if !r.isConnected() {
 		return ErrNotConnected
 	}
 
-	if r.authSuccess {
+	if r.authSuccess.Load() {
 		return ErrAlreadyLoggedIn
 	}
 
@@ -108,35 +113,29 @@ func (r *Client) Login(password string) error {
 		return err
 	}
 
-	r.authSuccess = true
+	r.mutex.Lock()
 
-	go (func() {
-		for {
-			err := r.readMessage()
+	defer r.mutex.Unlock()
 
-			if err != nil {
-				fmt.Println(err)
+	// The client could have been closed while it was logging in
+	if !r.isConnected() {
+		return ErrNotConnected
+	}
 
-				if r.conn != nil {
-					r.conn.Close()
-					r.conn = nil
-				}
+	r.authSuccess.Store(true)
 
-				break
-			}
-		}
-	})()
+	go r.readMessages()
 
 	return nil
 }
 
 // Run executes the command on the server but does not wait for a response.
 func (r *Client) Run(command string) error {
-	if r.conn == nil {
+	if !r.isConnected() {
 		return ErrNotConnected
 	}
 
-	if !r.authSuccess {
+	if !r.authSuccess.Load() {
 		return ErrNotAuthenticated
 	}
 
@@ -147,11 +146,11 @@ func (r *Client) Run(command string) error {
 
 // Execute runs the command on the server and attempts to wait for a response.
 func (r *Client) Execute(ctx context.Context, command string) (string, error) {
-	if r.conn == nil {
+	if !r.isConnected() {
 		return "", ErrNotConnected
 	}
 
-	if !r.authSuccess {
+	if !r.authSuccess.Load() {
 		return "", ErrNotAuthenticated
 	}
 
@@ -159,30 +158,62 @@ func (r *Client) Execute(ctx context.Context, command string) (string, error) {
 		return "", err
 	}
 
-	for {
-		select {
-		case v := <-r.Messages:
-			return v, nil
-		case <-ctx.Done():
-			return "", context.DeadlineExceeded
+	select {
+	case v, ok := <-r.Messages:
+		if !ok {
+			return "", ErrConnectionClosed
 		}
+
+		return v, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }
 
 // Close closes the connection to the server.
 func (r *Client) Close() error {
-	r.authSuccess = false
-	r.requestID = 0
+	r.mutex.Lock()
 
-	if r.conn != nil {
-		if err := r.conn.Close(); err != nil {
-			return err
-		}
+	defer r.mutex.Unlock()
+
+	if !r.isConnected() {
+		return nil
 	}
 
-	r.conn = nil
+	close(r.closed)
 
-	return nil
+	// There is no goroutine that does this if the client never logged in
+	if !r.authSuccess.Load() {
+		close(r.Messages)
+	}
+
+	return r.conn.Close()
+}
+
+// isConnected returns whether the connection to the server has not ended yet.
+func (r *Client) isConnected() bool {
+	if r.conn == nil {
+		return false
+	}
+
+	select {
+	case <-r.closed:
+		return false
+	default:
+		return true
+	}
+}
+
+// readMessages reads the responses of the server until the connection ends.
+func (r *Client) readMessages() {
+	defer close(r.Messages)
+	defer r.Close()
+
+	for {
+		if err := r.readMessage(); err != nil {
+			return
+		}
+	}
 }
 
 func (r *Client) readMessage() error {
@@ -198,17 +229,16 @@ func (r *Client) readMessage() error {
 		return fmt.Errorf("rcon: received unexpected packet type (expected=0x%02X, received=0x%02X)", packetTypeResponse, response.Type)
 	}
 
-	r.Messages <- response.Payload
-
-	return nil
+	select {
+	case r.Messages <- response.Payload:
+		return nil
+	case <-r.closed:
+		return ErrNotConnected
+	}
 }
 
 func (r *Client) nextRequestID() int32 {
-	value := r.requestID
-
-	r.requestID++
-
-	return value
+	return r.requestID.Add(1) - 1
 }
 
 func parseOptions(opts ...options.RCON) options.RCON {

@@ -3,6 +3,9 @@ package vote_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -50,6 +53,74 @@ func serve(t *testing.T, handle func(conn net.Conn)) uint16 {
 	}()
 
 	return uint16(ln.Addr().(*net.TCPAddr).Port)
+}
+
+// serveVotifier2 starts a Votifier 2 server that accepts any vote, and returns its port and the payload of the vote.
+func serveVotifier2(t *testing.T) (uint16, <-chan map[string]any) {
+	votes := make(chan map[string]any, 1)
+
+	port := serve(t, func(conn net.Conn) {
+		conn.Write([]byte("VOTIFIER 2 challenge\n"))
+
+		header := make([]byte, 4)
+
+		if _, err := io.ReadFull(conn, header); err != nil {
+			return
+		}
+
+		data := make([]byte, binary.BigEndian.Uint16(header[2:]))
+
+		if _, err := io.ReadFull(conn, data); err != nil {
+			return
+		}
+
+		var (
+			message struct {
+				Payload string `json:"payload"`
+			}
+			payload map[string]any
+		)
+
+		json.Unmarshal(data, &message)
+		json.Unmarshal([]byte(message.Payload), &payload)
+
+		votes <- payload
+
+		conn.Write([]byte("{\"status\":\"ok\"}\r\n"))
+	})
+
+	return port, votes
+}
+
+func TestVoteAddress(t *testing.T) {
+	tests := []struct {
+		ipAddress string
+		expected  string
+	}{
+		{"203.0.113.7", "203.0.113.7"},
+		{"", "127.0.0.1"},
+	}
+
+	for _, test := range tests {
+		port, votes := serveVotifier2(t)
+
+		err := vote.SendVote(context.Background(), "127.0.0.1", port, options.Vote{
+			ServiceName: "mcutil",
+			Username:    "PassTheMayo",
+			Token:       "abc123",
+			IPAddress:   test.ipAddress,
+			Timestamp:   time.Now(),
+			Timeout:     time.Second * 5,
+		})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if payload := <-votes; payload["address"] != test.expected {
+			t.Errorf("unexpected address (expected=%s, received=%v)", test.expected, payload["address"])
+		}
+	}
 }
 
 func TestVoteReceiveLimit(t *testing.T) {

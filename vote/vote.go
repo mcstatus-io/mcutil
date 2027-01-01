@@ -76,6 +76,10 @@ func SendVote(ctx context.Context, host string, port uint16, opts options.Vote) 
 }
 
 func sendVote(host string, port uint16, opts options.Vote) error {
+	if len(opts.IPAddress) < 1 {
+		opts.IPAddress = "127.0.0.1"
+	}
+
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), opts.Timeout)
 
 	if err != nil {
@@ -124,7 +128,7 @@ func sendVote(host string, port uint16, opts options.Vote) error {
 	}
 
 	if majorVersion == "2" && len(opts.Token) > 0 {
-		if err := sendVotifier2Vote(r, conn, host, port, challenge, opts); err != nil {
+		if err := sendVotifier2Vote(r, conn, challenge, opts); err != nil {
 			return err
 		}
 	} else if len(opts.PublicKey) > 0 {
@@ -139,10 +143,6 @@ func sendVote(host string, port uint16, opts options.Vote) error {
 }
 
 func sendVotifier1Vote(conn net.Conn, opts options.Vote) error {
-	if len(opts.IPAddress) < 1 {
-		opts.IPAddress = "127.0.0.1"
-	}
-
 	// Vote packet
 	// https://github.com/NuVotifier/NuVotifier/wiki/Technical-QA#protocol-v1-deprecated
 	{
@@ -186,7 +186,7 @@ func sendVotifier1Vote(conn net.Conn, opts options.Vote) error {
 	return nil
 }
 
-func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, host string, port uint16, challenge string, opts options.Vote) error {
+func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, challenge string, opts options.Vote) error {
 	// Vote packet
 	// https://github.com/NuVotifier/NuVotifier/wiki/Technical-QA#protocol-v2
 	{
@@ -195,7 +195,7 @@ func sendVotifier2Vote(r *bufio.Reader, conn net.Conn, host string, port uint16,
 		payload := votePayload{
 			ServiceName: opts.ServiceName,
 			Username:    opts.Username,
-			Address:     net.JoinHostPort(host, strconv.Itoa(int(port))),
+			Address:     opts.IPAddress,
 			Timestamp:   opts.Timestamp.UnixMilli(),
 			Challenge:   challenge,
 			UUID:        opts.UUID,

@@ -1,7 +1,6 @@
 package status_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mcstatus-io/mcutil/v4/options"
-	"github.com/mcstatus-io/mcutil/v4/proto"
 	"github.com/mcstatus-io/mcutil/v4/status"
 	"github.com/mcstatus-io/mcutil/v4/util"
 )
@@ -160,19 +158,6 @@ func TestModernSlowReverseDNS(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("expected the lookup to take a part of the timeout, but the status took %s", elapsed)
 	}
-}
-
-// statusPacket returns a status response packet with the JSON string as its data.
-func statusPacket(status string) []byte {
-	data := &bytes.Buffer{}
-	proto.WriteVarInt(0x00, data)
-	proto.WriteString(status, data)
-
-	packet := &bytes.Buffer{}
-	proto.WriteVarInt(int32(data.Len()), packet)
-	packet.Write(data.Bytes())
-
-	return packet.Bytes()
 }
 
 func TestModernContextCancelled(t *testing.T) {

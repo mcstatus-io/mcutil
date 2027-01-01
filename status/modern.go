@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -300,6 +301,11 @@ func readJavaStatusStatusResponsePacket(r io.Reader, result any) error {
 
 		if err != nil {
 			return err
+		}
+
+		// This is valid JSON, but would leave the result without a value
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return errors.New("status: expected a JSON object, received null")
 		}
 
 		if err = json.Unmarshal(data, result); err != nil {

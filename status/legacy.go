@@ -242,6 +242,7 @@ func getStatusLegacy(hostname string, port uint16, options ...options.StatusLega
 			},
 			MOTD:      *motd,
 			SRVRecord: srvRecord,
+			Latency:   latency,
 		}, nil
 	}
 }

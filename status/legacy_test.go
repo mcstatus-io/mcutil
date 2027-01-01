@@ -7,6 +7,20 @@ import (
 	"github.com/mcstatus-io/mcutil/v4/status"
 )
 
+func TestLegacyLatency(t *testing.T) {
+	for _, response := range []string{"A server\u00A73\u00A720", "\u00A71\x0061\x001.5.2\x00A server\x003\x0020"} {
+		resp, err := status.Legacy(context.Background(), "127.0.0.1", serveTCP(t, legacyPacket(response)))
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if resp.Latency <= 0 {
+			t.Errorf("%q: expected a latency, received %s", response, resp.Latency)
+		}
+	}
+}
+
 // Servers before 1.4 separate the values by a section sign, which is also what formatting codes start with.
 func TestLegacyFormattedMOTD(t *testing.T) {
 	tests := map[string]string{

@@ -142,6 +142,29 @@ func TestVoteWithoutTimeout(t *testing.T) {
 	}
 }
 
+func TestVoteMissingOptions(t *testing.T) {
+	tests := []struct {
+		handshake string
+		opts      options.Vote
+		expected  error
+	}{
+		{"VOTIFIER 2 challenge\n", options.Vote{}, vote.ErrTokenRequired},
+		{"VOTIFIER 1.9\n", options.Vote{Token: "abc123"}, vote.ErrPublicKeyRequired},
+		{"VOTIFIER 1.9\n", options.Vote{PublicKey: "invalid"}, vote.ErrInvalidPublicKey},
+	}
+
+	for _, test := range tests {
+		port := serve(t, func(conn net.Conn) {
+			conn.Write([]byte(test.handshake))
+			io.Copy(io.Discard, conn)
+		})
+
+		if err := vote.SendVote(context.Background(), "127.0.0.1", port, test.opts); !errors.Is(err, test.expected) {
+			t.Errorf("unexpected error (expected=%v, received=%v)", test.expected, err)
+		}
+	}
+}
+
 // A vote that is sent after it has failed would be counted twice if it is attempted again.
 func TestVoteContextDone(t *testing.T) {
 	port, votes := serveVotifier2(t, time.Millisecond*200)

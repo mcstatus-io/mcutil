@@ -30,7 +30,7 @@ var (
 	ErrPublicKeyRequired = errors.New("vote: server negotiated Votifier 1, but PublicKey option is empty")
 	// ErrInvalidPublicKey means the public key provided cannot be parsed.
 	ErrInvalidPublicKey = errors.New("vote: invalid public key value")
-	// ErrPublicKeyRequired means that the server is using Votifier 2 but the Token option is missing.
+	// ErrTokenRequired means that the server is using Votifier 2 but the Token option is missing.
 	ErrTokenRequired = errors.New("vote: server negotiated Votifier 2, but Token option is empty")
 )
 
@@ -134,18 +134,19 @@ func sendVote(ctx context.Context, host string, port uint16, opts options.Vote) 
 	}
 
 	if majorVersion == "2" && len(opts.Token) > 0 {
-		if err := sendVotifier2Vote(r, conn, challenge, opts); err != nil {
-			return err
-		}
-	} else if len(opts.PublicKey) > 0 {
-		if err := sendVotifier1Vote(conn, opts); err != nil {
-			return err
-		}
-	} else {
-		return fmt.Errorf("vote: version mismatch (server is expecting a Votifier %s packet, but options are missing to allow sending of this vote packet or any prior backwards-compatible versions)", version)
+		return sendVotifier2Vote(r, conn, challenge, opts)
 	}
 
-	return nil
+	// Votifier 2 is usually backwards-compatible with Votifier 1
+	if len(opts.PublicKey) > 0 {
+		return sendVotifier1Vote(conn, opts)
+	}
+
+	if majorVersion == "2" {
+		return ErrTokenRequired
+	}
+
+	return ErrPublicKeyRequired
 }
 
 func sendVotifier1Vote(conn net.Conn, opts options.Vote) error {

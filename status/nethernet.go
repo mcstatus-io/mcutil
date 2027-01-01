@@ -181,7 +181,7 @@ func formatNetherNetStatusResponse(rawResponse *rawNetherNetStatus, latency time
 	}
 
 	if motd != "" {
-		parsedMOTD, err := formatting.Parse(motd)
+		parsedMOTD, err := formatting.ParseBedrock(motd)
 
 		if err != nil {
 			return nil, err

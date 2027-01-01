@@ -140,11 +140,11 @@ func (i Item) IsSameAs(j Item) bool {
 	return true
 }
 
-func toRaw(tree []Item) string {
+func toRaw(tree []Item, isBedrock bool) string {
 	var result strings.Builder
 
 	for i, v := range tree {
-		if i > 0 && needsReset(tree[i-1], v) {
+		if i > 0 && needsReset(tree[i-1], v, isBedrock) {
 			result.WriteString("\u00A7r")
 		}
 
@@ -156,13 +156,17 @@ func toRaw(tree []Item) string {
 
 // needsReset returns whether any formatting of the previous item would also apply to the next one, unless it is reset
 // in between them.
-func needsReset(previous, next Item) bool {
-	// Colors and new lines already reset everything before them
-	if next.Color != nil || strings.HasPrefix(next.Text, "\n") {
+func needsReset(previous, next Item, isBedrock bool) bool {
+	// A new line already resets everything before it, and so does a color in Java Edition
+	if strings.HasPrefix(next.Text, "\n") || (next.Color != nil && !isBedrock) {
 		return false
 	}
 
-	return previous.Color != nil || slices.ContainsFunc(previous.Decorators, func(decorator decorators.Decorator) bool {
+	if previous.Color != nil && next.Color == nil {
+		return true
+	}
+
+	return slices.ContainsFunc(previous.Decorators, func(decorator decorators.Decorator) bool {
 		return !contains(next.Decorators, decorator)
 	})
 }

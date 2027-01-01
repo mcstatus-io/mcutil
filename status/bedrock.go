@@ -195,7 +195,7 @@ func getStatusBedrock(ctx context.Context, hostname string, port uint16, options
 	}
 
 	if len(motd) > 0 {
-		parsedMOTD, err := formatting.Parse(motd)
+		parsedMOTD, err := formatting.ParseBedrock(motd)
 
 		if err != nil {
 			return nil, err

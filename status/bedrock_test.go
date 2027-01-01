@@ -38,6 +38,18 @@ func TestBedrockLongServerID(t *testing.T) {
 	}
 }
 
+func TestBedrockFormatting(t *testing.T) {
+	resp, err := status.Bedrock(context.Background(), "127.0.0.1", serveBedrock(t, "MCPE;\u00A7lA \u00A7mserver;766;1.21.51;3;20;1;;Survival;1;19132;19133;"))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if expected := `<span><span style="font-weight: bold;">A </span><span style="color: #ee222c;font-weight: bold;">server</span></span>`; resp.MOTD.HTML != expected {
+		t.Errorf("unexpected HTML (expected=%q, received=%q)", expected, resp.MOTD.HTML)
+	}
+}
+
 func TestBedrockMalformedNumbers(t *testing.T) {
 	port := serveBedrock(t, "MCPE;A server;latest;1.21.51;many;20;1;World;Survival;Survival;19132;;")
 

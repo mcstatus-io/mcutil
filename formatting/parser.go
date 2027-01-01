@@ -45,14 +45,31 @@ func ParseContext(ctx context.Context, input any) (*Result, error) {
 		return nil, err
 	}
 
+	return newResult(tree, false), nil
+}
+
+// ParseBedrock parses the formatting of any string from Bedrock Edition. It has more colors than Java Edition, which also
+// do not reset any other formatting.
+func ParseBedrock(text string) (*Result, error) {
+	tree, err := parseString(context.Background(), make([]Item, 0), text, style{Decorators: make([]decorators.Decorator, 0)}, true)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return newResult(tree, true), nil
+}
+
+// newResult returns the result with the items in every format.
+func newResult(tree []Item, isBedrock bool) *Result {
 	tree = cleanupTree(tree)
 
 	return &Result{
 		Tree:  tree,
-		Raw:   toRaw(tree),
+		Raw:   toRaw(tree, isBedrock),
 		Clean: toClean(tree),
 		HTML:  toHTML(tree),
-	}, nil
+	}
 }
 
 // parseAny appends the items of a string or chat component to the result, and returns its style as well. Every
@@ -120,7 +137,7 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 			// It is possible that a child value of an "extra" property on a chat component may be a string and
 			// not another chat component, so the parents' style must be inherited on this string as well.
 			// See: https://github.com/mcstatus-io/mcutil/issues/6
-			result, err := parseString(ctx, result, value, parent)
+			result, err := parseString(ctx, result, value, parent, false)
 
 			return result, parent, err
 		}
@@ -133,7 +150,7 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 				return nil, style{}, err
 			}
 
-			result, err := parseString(ctx, result, string(text), parent)
+			result, err := parseString(ctx, result, string(text), parent, false)
 
 			return result, parent, err
 		}
@@ -149,7 +166,7 @@ func parseAny(ctx context.Context, result []Item, input any, parent style) ([]It
 
 // parseString appends the items of a string to the result. Items with an empty text are never added, as they
 // do not do anything to the result other than just wasting space.
-func parseString(ctx context.Context, result []Item, value string, inherited style) ([]Item, error) {
+func parseString(ctx context.Context, result []Item, value string, inherited style, isBedrock bool) ([]Item, error) {
 	if strings.Contains(value, "\u00A7") {
 		// This string uses the old text-based approach to formatting the resulting string, so the
 		// text must be 'scanned' over instead. Using a color formatting code resets all formatting
@@ -168,6 +185,14 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 			text strings.Builder
 			r    *strings.Reader = strings.NewReader(value)
 		)
+
+		// Bedrock Edition uses the codes of some decorators for a color instead, as it does not have
+		// those decorators.
+		parseColor := colors.Parse
+
+		if isBedrock {
+			parseColor = colors.ParseBedrock
+		}
 
 		// Adds the current item to the list of items if there is any text on it.
 		pushItem := func() {
@@ -234,48 +259,30 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 			}
 
 			// The game does not differentiate between lowercase and uppercase codes either
-			switch code = unicode.ToLower(code); code {
-			case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g':
+			code = unicode.ToLower(code)
+
+			color, isColor := parseColor(code)
+			decorator, isDecorator := decorators.Parse(code)
+
+			switch {
+			case isColor:
 				{
-					// Parse the color code
-					color, ok := colors.Parse(code)
-
-					if !ok {
-						break
-					}
-
-					// If the current item has no text or decorators, there is no point
-					// in doing anything else except just setting the current item to
-					// the new color.
-					if text.Len() == 0 && len(item.Decorators) == 0 {
-						item.Color = &color
-
-						break
-					}
-
 					// Push the current item into the list of items if there is
 					// any text on it, before attempting to apply the color to
 					// the remaining text.
 					pushItem()
 
-					// Reset the current item to use the new color with no extra
-					// decorators.
-					item = Item{
-						Color:      &color,
-						Decorators: make([]decorators.Decorator, 0),
+					item.Color = &color
+
+					// A color also resets the decorators, except for in Bedrock Edition.
+					if !isBedrock {
+						item.Decorators = make([]decorators.Decorator, 0)
 					}
 
 					break
 				}
-			case 'k', 'l', 'm', 'n', 'o':
+			case isDecorator:
 				{
-					// Parse the formatting code
-					decorator, ok := decorators.Parse(code)
-
-					if !ok {
-						break
-					}
-
 					// Repeating a decorator has no effect, and would otherwise let the list
 					// of decorators on every item grow without a limit.
 					if contains(item.Decorators, decorator) {
@@ -303,7 +310,7 @@ func parseString(ctx context.Context, result []Item, value string, inherited sty
 
 					break
 				}
-			case 'r':
+			case code == 'r':
 				{
 					// Append the current item onto the list of items.
 					pushItem()

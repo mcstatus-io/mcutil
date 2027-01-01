@@ -48,6 +48,30 @@ var (
 	White Color = 'f'
 	// MinecoinGold is Minecraft color code §g (#ddd605).
 	MinecoinGold Color = 'g'
+	// MaterialQuartz is Bedrock Edition color code §h (#d9ccb8).
+	MaterialQuartz Color = 'h'
+	// MaterialIron is Bedrock Edition color code §i (#a9b4b7).
+	MaterialIron Color = 'i'
+	// MaterialNetherite is Bedrock Edition color code §j (#8f727d).
+	MaterialNetherite Color = 'j'
+	// MaterialRedstone is Bedrock Edition color code §m (#ee222c).
+	MaterialRedstone Color = 'm'
+	// MaterialCopper is Bedrock Edition color code §n (#c87363).
+	MaterialCopper Color = 'n'
+	// MaterialGold is Bedrock Edition color code §p (#ffbf1e).
+	MaterialGold Color = 'p'
+	// MaterialEmerald is Bedrock Edition color code §q (#13a045).
+	MaterialEmerald Color = 'q'
+	// MaterialDiamond is Bedrock Edition color code §s (#5fecff).
+	MaterialDiamond Color = 's'
+	// MaterialLapis is Bedrock Edition color code §t (#577bff).
+	MaterialLapis Color = 't'
+	// MaterialAmethyst is Bedrock Edition color code §u (#b66cdd).
+	MaterialAmethyst Color = 'u'
+	// MaterialResin is Bedrock Edition color code §v (#ff6a00).
+	MaterialResin Color = 'v'
+	// PartyBlue is Bedrock Edition color code §w (#8bb3ff).
+	PartyBlue Color = 'w'
 	// Unknown is an unknown parsed color.
 	Unknown Color = '-'
 )
@@ -101,6 +125,39 @@ func Parse(value any) (Color, bool) {
 		}
 
 		return Unknown, false
+	}
+}
+
+// ParseBedrock attempts to return a Color type in the same way as Parse(), but includes the colors that only exist in
+// Bedrock Edition.
+func ParseBedrock(value any) (Color, bool) {
+	switch value {
+	case 'h', "h", "material_quartz", MaterialQuartz:
+		return MaterialQuartz, true
+	case 'i', "i", "material_iron", MaterialIron:
+		return MaterialIron, true
+	case 'j', "j", "material_netherite", MaterialNetherite:
+		return MaterialNetherite, true
+	case 'm', "m", "material_redstone", MaterialRedstone:
+		return MaterialRedstone, true
+	case 'n', "n", "material_copper", MaterialCopper:
+		return MaterialCopper, true
+	case 'p', "p", "material_gold", MaterialGold:
+		return MaterialGold, true
+	case 'q', "q", "material_emerald", MaterialEmerald:
+		return MaterialEmerald, true
+	case 's', "s", "material_diamond", MaterialDiamond:
+		return MaterialDiamond, true
+	case 't', "t", "material_lapis", MaterialLapis:
+		return MaterialLapis, true
+	case 'u', "u", "material_amethyst", MaterialAmethyst:
+		return MaterialAmethyst, true
+	case 'v', "v", "material_resin", MaterialResin:
+		return MaterialResin, true
+	case 'w', "w", "party_blue", PartyBlue:
+		return PartyBlue, true
+	default:
+		return Parse(value)
 	}
 }
 
@@ -172,6 +229,30 @@ func (c Color) ToHex() string {
 		return "#ffffff"
 	case MinecoinGold:
 		return "#ddd605"
+	case MaterialQuartz:
+		return "#d9ccb8"
+	case MaterialIron:
+		return "#a9b4b7"
+	case MaterialNetherite:
+		return "#8f727d"
+	case MaterialRedstone:
+		return "#ee222c"
+	case MaterialCopper:
+		return "#c87363"
+	case MaterialGold:
+		return "#ffbf1e"
+	case MaterialEmerald:
+		return "#13a045"
+	case MaterialDiamond:
+		return "#5fecff"
+	case MaterialLapis:
+		return "#577bff"
+	case MaterialAmethyst:
+		return "#b66cdd"
+	case MaterialResin:
+		return "#ff6a00"
+	case PartyBlue:
+		return "#8bb3ff"
 	default:
 		return "#ffffff"
 	}

@@ -324,6 +324,89 @@ func TestParseBooleans(t *testing.T) {
 	}
 }
 
+func TestParseBedrock(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		raw   string
+		clean string
+		html  string
+	}{
+		{
+			name:  "color after a decorator",
+			input: "\u00A7lA\u00A7cB\u00A7rC",
+			raw:   "\u00A7lA\u00A7c\u00A7lB\u00A7rC",
+			clean: "ABC",
+			html:  `<span><span style="font-weight: bold;">A</span><span style="color: #ff5555;font-weight: bold;">B</span><span>C</span></span>`,
+		},
+		{
+			name:  "reset before a color",
+			input: "\u00A7lA\u00A7r\u00A7cB",
+			raw:   "\u00A7lA\u00A7r\u00A7cB",
+			clean: "AB",
+			html:  `<span><span style="font-weight: bold;">A</span><span style="color: #ff5555;">B</span></span>`,
+		},
+		{
+			name:  "colors instead of decorators",
+			input: "\u00A7mA\u00A7nB",
+			raw:   "\u00A7mA\u00A7nB",
+			clean: "AB",
+			html:  `<span><span style="color: #ee222c;">A</span><span style="color: #c87363;">B</span></span>`,
+		},
+		{
+			name:  "material colors",
+			input: "\u00A7hA\u00A7PB\u00A7vC\u00A7gD",
+			raw:   "\u00A7hA\u00A7pB\u00A7vC\u00A7gD",
+			clean: "ABCD",
+			html:  `<span><span style="color: #d9ccb8;">A</span><span style="color: #ffbf1e;">B</span><span style="color: #ff6a00;">C</span><span style="color: #ddd605;">D</span></span>`,
+		},
+		{
+			name:  "unknown code",
+			input: "\u00A7xA\u00A7zB\u00A7",
+			raw:   "AB",
+			clean: "AB",
+			html:  "<span><span>AB</span></span>",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			res, err := formatting.ParseBedrock(test.input)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if res.Raw != test.raw {
+				t.Errorf("unexpected raw (expected=%q, received=%q)", test.raw, res.Raw)
+			}
+
+			if res.Clean != test.clean {
+				t.Errorf("unexpected clean (expected=%q, received=%q)", test.clean, res.Clean)
+			}
+
+			if res.HTML != test.html {
+				t.Errorf("unexpected HTML (expected=%q, received=%q)", test.html, res.HTML)
+			}
+
+			again, err := formatting.ParseBedrock(res.Raw)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if again.HTML != test.html {
+				t.Errorf("expected the raw text to have the same formatting (expected=%q, received=%q)", test.html, again.HTML)
+			}
+		})
+	}
+
+	// None of these codes exist in Java Edition
+	if res, err := formatting.Parse("\u00A7hA\u00A7pB\u00A7vC"); err != nil || res.Raw != "ABC" {
+		t.Errorf("expected no formatting in Java Edition, received %+v (err=%v)", res, err)
+	}
+}
+
 // flatten returns the formatting of every character, except for new lines as they do not have any.
 func flatten(tree []formatting.Item) []string {
 	var result []string

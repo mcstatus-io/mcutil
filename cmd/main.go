@@ -71,6 +71,8 @@ func init() {
 		default:
 			{
 				fmt.Printf("unknown --type value: %s\n", opts.Type)
+
+				os.Exit(1)
 			}
 		}
 	} else {
@@ -159,7 +161,7 @@ func main() {
 		{
 			fmt.Printf("unknown --type value: %s\n", opts.Type)
 
-			return
+			os.Exit(1)
 		}
 	}
 

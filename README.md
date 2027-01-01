@@ -35,7 +35,7 @@ func main() {
 
     defer cancel()
 
-    response, err := status.Modern(ctx, "demo.mcstatus.io")
+    response, err := status.Modern(ctx, "demo.mcstatus.io", 25565)
 
     if err != nil {
         panic(err)
@@ -47,7 +47,7 @@ func main() {
 
 ### Legacy Status (‹ 1.7)
 
-Retrieves the status of the Java Edition Minecraft server. This is a legacy method that is supported by all servers, but only retrieves basic information. If you know the server is running version 1.7 or above, please use `Status()` instead.
+Retrieves the status of the Java Edition Minecraft server. This is a legacy method that is supported by all servers, but only retrieves basic information. If you know the server is running version 1.7 or above, please use `Modern()` instead.
 
 ```go
 import (
@@ -63,7 +63,7 @@ func main() {
 
     defer cancel()
 
-    response, err := status.Legacy(ctx, "demo.mcstatus.io")
+    response, err := status.Legacy(ctx, "demo.mcstatus.io", 25565)
 
     if err != nil {
         panic(err)
@@ -91,7 +91,7 @@ func main() {
 
     defer cancel()
 
-    response, err := status.Bedrock(ctx, "demo.mcstatus.io")
+    response, err := status.Bedrock(ctx, "demo.mcstatus.io", 19132)
 
     if err != nil {
         panic(err)
@@ -149,7 +149,7 @@ func main() {
 
     defer cancel()
 
-    response, err := query.Basic(ctx, "play.hypixel.net")
+    response, err := query.Basic(ctx, "play.hypixel.net", 25565)
 
     if err != nil {
         panic(err)
@@ -178,7 +178,7 @@ func main() {
 
     defer cancel()
 
-    response, err := query.Full(ctx, "play.hypixel.net")
+    response, err := query.Full(ctx, "play.hypixel.net", 25565)
 
     if err != nil {
         panic(err)
@@ -193,7 +193,11 @@ func main() {
 Executes remote console commands on the server. You must know the connection details of the RCON server, as well as the password.
 
 ```go
-import "github.com/mcstatus-io/mcutil/v4/rcon"
+import (
+    "fmt"
+
+    "github.com/mcstatus-io/mcutil/v4/rcon"
+)
 
 func main() {
     client, err := rcon.Dial("127.0.0.1", 25575)
